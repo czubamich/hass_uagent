@@ -25,7 +25,11 @@ jobs:
       - run: cargo build --release
         working-directory: agent
       - shell: bash
-        run: cp agent/target/release/${{ matrix.bin }} ${{ matrix.asset }}
+        run: |
+          cp agent/target/release/${{ matrix.bin }} ${{ matrix.asset }}
+          sha256sum ${{ matrix.asset }} > ${{ matrix.asset }}.sha256
       - uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.asset }}
+          files: |
+            ${{ matrix.asset }}
+            ${{ matrix.asset }}.sha256

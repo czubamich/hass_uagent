@@ -4,6 +4,7 @@ mod efi;
 mod log;
 mod mqtt;
 mod platform;
+mod update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -20,6 +21,8 @@ Commands:
   uninstall            Stop and remove the service
   list-boot            Show UEFI boot entries and which ones the config resolves to
   boot-next <target>   Set UEFI BootNext only (linux, windows or 4 hex digits)
+  update [--check]     Install the latest GitHub release and restart the service
+                       (--check: only report whether an update exists)
   version              Print version
 
 Default config: /etc/tinyagent.toml or %ProgramData%\\tinyagent\\tinyagent.toml";
@@ -54,6 +57,7 @@ fn main() -> ExitCode {
         "uninstall" => platform::uninstall().map_err(|e| e.to_string()).map(|_| println!("removed")),
         "list-boot" => list_boot(&config_path),
         "boot-next" => boot_next(&config_path, positional.get(1).map(String::as_str)),
+        "update" => self_update(&config_path, positional.iter().any(|a| a == "--check")),
         "version" | "--version" | "-V" => {
             println!("tinyagent {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -116,5 +120,23 @@ fn boot_next(path: &PathBuf, target: Option<&str>) -> Result<(), String> {
     let n = efi::resolve(&spec).map_err(|e| e.to_string())?;
     efi::set_boot_next(n).map_err(|e| e.to_string())?;
     println!("BootNext = Boot{n:04X}");
+    Ok(())
+}
+
+fn self_update(path: &PathBuf, check_only: bool) -> Result<(), String> {
+    let cfg = config::load(path).unwrap_or_default();
+    let current = env!("CARGO_PKG_VERSION");
+    match update::update(&cfg.update_repo, check_only).map_err(|e| e.to_string())? {
+        update::Outcome::UpToDate(tag) => println!("up to date (installed {current}, latest {tag})"),
+        update::Outcome::Available(tag) => println!("update available: {current} -> {tag}"),
+        update::Outcome::Updated(tag) => {
+            println!("updated {current} -> {tag}");
+            match platform::restart_service() {
+                Ok(true) => println!("service restarted"),
+                Ok(false) => {}
+                Err(e) => return Err(format!("updated, but service restart failed: {e}")),
+            }
+        }
+    }
     Ok(())
 }
