@@ -128,13 +128,24 @@ pub fn install_signal_handlers() {}
 
 // ---------- Windows service ----------
 
+/// windows-service hides the OS error behind "IO error in winapi call".
+fn werr(context: &str) -> impl Fn(windows_service::Error) -> io::Error + '_ {
+    move |e| match e {
+        windows_service::Error::Winapi(inner) => io::Error::new(inner.kind(), format!("{context}: {inner}")),
+        other => io::Error::other(format!("{context}: {other}")),
+    }
+}
+
+const ERROR_SERVICE_ALREADY_RUNNING: i32 = 1056;
+
 static SERVICE_CONFIG: OnceLock<PathBuf> = OnceLock::new();
 
 define_windows_service!(ffi_service_main, service_main);
 
 pub fn run_service(config_path: PathBuf) -> io::Result<()> {
     let _ = SERVICE_CONFIG.set(config_path);
-    service_dispatcher::start(SERVICE_NAME, ffi_service_main).map_err(io::Error::other)
+    service_dispatcher::start(SERVICE_NAME, ffi_service_main)
+        .map_err(werr("service dispatcher (this command is for the service manager; use `run` in a terminal)"))
 }
 
 fn status(state: ServiceState) -> ServiceStatus {
@@ -179,7 +190,7 @@ pub fn install(config_path: &Path) -> io::Result<()> {
         None::<&str>,
         ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
     )
-    .map_err(io::Error::other)?;
+    .map_err(werr("open service manager (run as Administrator)"))?;
     let info = ServiceInfo {
         name: SERVICE_NAME.into(),
         display_name: "TinyAgent".into(),
@@ -192,9 +203,27 @@ pub fn install(config_path: &Path) -> io::Result<()> {
         account_name: None, // LocalSystem
         account_password: None,
     };
-    let svc = mgr
-        .create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START)
-        .map_err(io::Error::other)?;
+    let access = ServiceAccess::CHANGE_CONFIG
+        | ServiceAccess::START
+        | ServiceAccess::STOP
+        | ServiceAccess::QUERY_STATUS;
+    // Re-running install updates an existing service instead of failing.
+    let svc = match mgr.open_service(SERVICE_NAME, access) {
+        Ok(svc) => {
+            if svc.query_status().map(|s| s.current_state != ServiceState::Stopped).unwrap_or(false) {
+                let _ = svc.stop();
+                for _ in 0..50 {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if svc.query_status().map(|s| s.current_state == ServiceState::Stopped).unwrap_or(true) {
+                        break;
+                    }
+                }
+            }
+            svc.change_config(&info).map_err(werr("update service"))?;
+            svc
+        }
+        Err(_) => mgr.create_service(&info, access).map_err(werr("create service"))?,
+    };
     let _ = svc.set_description("Home Assistant dual-boot agent (reports OS, switches boot target)");
     let _ = svc.update_failure_actions(ServiceFailureActions {
         reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(86400)),
@@ -213,18 +242,20 @@ pub fn install(config_path: &Path) -> io::Result<()> {
         .args(["advfirewall", "firewall", "add", "rule", rule, "protocol=icmpv4:8,any", "dir=in", "action=allow"])
         .output();
 
-    svc.start::<&str>(&[]).map_err(io::Error::other)?;
-    Ok(())
+    match svc.start::<&str>(&[]) {
+        Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(ERROR_SERVICE_ALREADY_RUNNING) => Ok(()),
+        r => r.map_err(werr("start service (see C:\\ProgramData\\tinyagent\\tinyagent.log)")),
+    }
 }
 
 pub fn uninstall() -> io::Result<()> {
     let mgr = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-        .map_err(io::Error::other)?;
+        .map_err(werr("open service manager (run as Administrator)"))?;
     let svc = mgr
         .open_service(SERVICE_NAME, ServiceAccess::STOP | ServiceAccess::DELETE | ServiceAccess::QUERY_STATUS)
-        .map_err(io::Error::other)?;
+        .map_err(werr("open service"))?;
     let _ = svc.stop();
-    svc.delete().map_err(io::Error::other)?;
+    svc.delete().map_err(werr("delete service"))?;
     let _ = Command::new("netsh")
         .args(["advfirewall", "firewall", "delete", "rule", "name=TinyAgent ICMPv4 echo"])
         .output();
