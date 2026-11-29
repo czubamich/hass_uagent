@@ -164,6 +164,7 @@ pub fn replace_exe(exe: &std::path::Path, new: &std::path::Path) -> io::Result<(
 pub fn restart_service() -> io::Result<bool> {
     let active = Command::new("systemctl")
         .args(["is-active", "--quiet", "tinyagent.service"])
+        .stderr(std::process::Stdio::null())
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
