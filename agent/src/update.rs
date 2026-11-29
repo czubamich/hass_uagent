@@ -97,6 +97,12 @@ pub fn update(repo: &str, check_only: bool) -> io::Result<Outcome> {
     let exe = std::env::current_exe()?;
     let tmp = exe.with_file_name(".tinyagent.download");
     let _ = std::fs::remove_file(&tmp);
+    // Fail early with a clear message instead of curl's "write error".
+    if let Err(e) = std::fs::File::create(&tmp) {
+        let who = if cfg!(windows) { "as Administrator" } else { "with sudo" };
+        let dir = tmp.parent().map(|d| d.display().to_string()).unwrap_or_default();
+        return Err(io::Error::new(e.kind(), format!("cannot write to {dir}: {e} (run {who})")));
+    }
     curl(&["-o", &tmp.to_string_lossy(), &rel.asset_url])?;
     let data = std::fs::read(&tmp)?;
     let actual = hex(&Sha256::digest(&data));
