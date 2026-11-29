@@ -230,3 +230,48 @@ pub fn uninstall() -> io::Result<()> {
         .output();
     Ok(())
 }
+
+// ---------- self-update ----------
+
+pub const RELEASE_ASSET: &str = "tinyagent-windows-x86_64.exe";
+
+/// A running .exe cannot be overwritten, but it can be renamed.
+pub fn replace_exe(exe: &Path, new: &Path) -> io::Result<()> {
+    let old = exe.with_file_name("tinyagent.old.exe");
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(exe, &old)?;
+    if let Err(e) = std::fs::rename(new, exe) {
+        let _ = std::fs::rename(&old, exe);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Restarts the service if it is running, from a detached PowerShell so it
+/// also works when called from inside the service itself.
+pub fn restart_service() -> io::Result<bool> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+    let running = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+        .and_then(|m| m.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS))
+        .and_then(|s| s.query_status())
+        .map(|st| st.current_state == ServiceState::Running)
+        .unwrap_or(false);
+    if !running {
+        return Ok(false);
+    }
+    Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", "Restart-Service -Name tinyagent -Force"])
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+        .spawn()?;
+    Ok(true)
+}
+
+pub fn cleanup_after_update() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::remove_file(exe.with_file_name("tinyagent.old.exe"));
+        let _ = std::fs::remove_file(exe.with_file_name(".tinyagent.download"));
+    }
+}

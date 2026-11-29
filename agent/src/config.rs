@@ -16,6 +16,8 @@ pub struct Config {
     /// UEFI boot entry to use for Windows, same format as `linux_entry`.
     pub windows_entry: String,
     pub keepalive: u16,
+    /// GitHub repo ("owner/name") whose releases `tinyagent update` installs.
+    pub update_repo: String,
 }
 
 impl Default for Config {
@@ -29,6 +31,7 @@ impl Default for Config {
             linux_entry: "Limine".into(),
             windows_entry: "Windows Boot Manager".into(),
             keepalive: 30,
+            update_repo: "czubamich/hass_uagent".into(),
         }
     }
 }
@@ -48,6 +51,9 @@ linux_entry = "Limine"
 windows_entry = "Windows Boot Manager"
 
 keepalive = 30
+
+# Releases used by `tinyagent update` and the Home Assistant update entity.
+# update_repo = "czubamich/hass_uagent"
 "#;
 
 pub fn default_path() -> PathBuf {

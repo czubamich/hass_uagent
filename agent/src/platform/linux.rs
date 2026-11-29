@@ -147,3 +147,35 @@ pub fn uninstall() -> io::Result<()> {
     Command::new("systemctl").arg("daemon-reload").status()?;
     Ok(())
 }
+
+// ---------- self-update ----------
+
+pub const RELEASE_ASSET: &str = "tinyagent-linux-x86_64";
+
+pub fn replace_exe(exe: &std::path::Path, new: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(new, fs::Permissions::from_mode(0o755))?;
+    // rename() swaps the file atomically; the running process keeps the old inode.
+    fs::rename(new, exe)
+}
+
+/// Restarts the systemd service if it is running. Safe to call from inside
+/// the service: --no-block returns at once and systemd then stops us.
+pub fn restart_service() -> io::Result<bool> {
+    let active = Command::new("systemctl")
+        .args(["is-active", "--quiet", "tinyagent.service"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !active {
+        return Ok(false);
+    }
+    let st = Command::new("systemctl").args(["restart", "--no-block", "tinyagent.service"]).status()?;
+    if st.success() { Ok(true) } else { Err(io::Error::other("systemctl restart failed")) }
+}
+
+pub fn cleanup_after_update() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = fs::remove_file(exe.with_file_name(".tinyagent.download"));
+    }
+}

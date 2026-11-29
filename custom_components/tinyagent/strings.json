@@ -78,6 +78,14 @@
       "uptime": {
         "name": "Uptime"
       }
+    },
+    "update": {
+      "linux_agent": {
+        "name": "Linux agent"
+      },
+      "windows_agent": {
+        "name": "Windows agent"
+      }
     }
   }
 }

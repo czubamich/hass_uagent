@@ -5,11 +5,12 @@
 //!   {prefix}/{os}/availability  "online" / "offline"   retained, LWT
 //!   {prefix}/{os}/state         {"os","boot_time","version"} retained
 //!   {prefix}/pending_boot       {"target":"linux|windows","expires":unix} retained, set by HA
-//!   {prefix}/command            "shutdown"            not retained, set by HA
+//!   {prefix}/command            "shutdown" / "update" not retained, set by HA
+//!   {prefix}/{os}/update_status {"result","version","error"} not retained
 
 use crate::config::Config;
 use crate::mqtt::{Client, Options, Will};
-use crate::{efi, log, platform};
+use crate::{efi, log, platform, update};
 use serde::Deserialize;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +40,7 @@ struct Topics {
     state: String,
     pending: String,
     command: String,
+    update_status: String,
 }
 
 fn now() -> u64 {
@@ -64,6 +66,7 @@ pub fn run(cfg: &Config) {
         state: format!("{p}/{os}/state"),
         pending: format!("{p}/pending_boot"),
         command: format!("{p}/command"),
+        update_status: format!("{p}/{os}/update_status"),
     };
     let opts = Options {
         host: cfg.broker_host.clone(),
@@ -74,6 +77,7 @@ pub fn run(cfg: &Config) {
         keepalive: cfg.keepalive,
         will: Some(Will { topic: t.availability.clone(), payload: b"offline".to_vec(), retain: true }),
     };
+    platform::cleanup_after_update();
     log!("tinyagent {} ({os}) starting, broker {}:{}", env!("CARGO_PKG_VERSION"), cfg.broker_host, cfg.broker_port);
 
     let mut backoff = Duration::from_millis(250);
@@ -154,6 +158,7 @@ fn session(c: &mut Client, cfg: &Config, t: &Topics) -> io::Result<Action> {
                     log!("shutdown requested");
                     return Ok(Action::Poweroff);
                 }
+                "update" => handle_update(c, cfg, t)?,
                 other => log!("unknown command: {other}"),
             }
         }
@@ -202,4 +207,29 @@ fn handle_pending(c: &mut Client, cfg: &Config, t: &Topics, payload: &[u8]) -> i
     };
     log!("BootNext set to {entry:04X} ({}), rebooting", p.target);
     Ok(Action::Reboot)
+}
+
+fn handle_update(c: &mut Client, cfg: &Config, t: &Topics) -> io::Result<()> {
+    log!("update requested");
+    let status = match update::update(&cfg.update_repo, false) {
+        Ok(update::Outcome::Updated(tag)) => {
+            log!("updated to {tag}, restarting service");
+            serde_json::json!({"result": "updated", "version": tag})
+        }
+        Ok(update::Outcome::UpToDate(tag) | update::Outcome::Available(tag)) => {
+            log!("already up to date ({tag})");
+            serde_json::json!({"result": "up_to_date", "version": tag})
+        }
+        Err(e) => {
+            log!("update failed: {e}");
+            serde_json::json!({"result": "failed", "error": e.to_string()})
+        }
+    };
+    c.publish(&t.update_status, status.to_string().as_bytes(), false)?;
+    if status["result"] == "updated" {
+        if let Err(e) = platform::restart_service() {
+            log!("restart after update failed: {e}");
+        }
+    }
+    Ok(())
 }
