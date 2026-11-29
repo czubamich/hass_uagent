@@ -16,9 +16,11 @@ from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from .const import (
+    BOOT_GRACE,
     CONF_BROADCAST,
     CONF_TOPIC_PREFIX,
     DEFAULT_BROADCAST,
@@ -62,6 +64,11 @@ class TinyAgentHub:
         self.ping_alive = False
         self._privileged: bool | None = False
         self._unsubs: list = []
+        # Set after WoL / a switch request until the target OS reports in, so
+        # the PC shows as on + "unknown" while firmware and boot loader run.
+        self._transition_until: datetime | None = None
+        self._transition_target: str | None = None  # None: any OS
+        self._transition_cancel = None
 
 
     # ---------- derived state ----------
@@ -72,14 +79,44 @@ class TinyAgentHub:
         return max(online)[1] if online else None
 
     @property
+    def in_transition(self) -> bool:
+        return self._transition_until is not None and dt_util.utcnow() < self._transition_until
+
+    @property
     def is_on(self) -> bool:
-        return self.ping_alive or self.active_os is not None
+        return self.ping_alive or self.active_os is not None or self.in_transition
 
     @property
     def system(self) -> str:
         if not self.is_on:
             return SYSTEM_OFF
-        return self.active_os or SYSTEM_UNKNOWN
+        active = self.active_os
+        if self.in_transition and self._transition_target not in (None, active):
+            return SYSTEM_UNKNOWN  # passing through the other OS on the way
+        return active or SYSTEM_UNKNOWN
+
+    def _start_transition(self, target: str | None) -> None:
+        self._end_transition(notify=False)
+        self._transition_until = dt_util.utcnow() + timedelta(seconds=BOOT_GRACE)
+        self._transition_target = target
+        self._transition_cancel = async_call_later(self.hass, BOOT_GRACE, self._transition_expired)
+        self._notify()
+
+    @callback
+    def _transition_expired(self, _now) -> None:
+        self._transition_cancel = None
+        self._end_transition()
+
+    @callback
+    def _end_transition(self, notify: bool = True) -> None:
+        if self._transition_cancel:
+            self._transition_cancel()
+            self._transition_cancel = None
+        was = self._transition_until is not None
+        self._transition_until = None
+        self._transition_target = None
+        if was and notify:
+            self._notify()
 
     @property
     def boot_time(self) -> datetime | None:
@@ -114,6 +151,7 @@ class TinyAgentHub:
 
 
     async def async_stop(self) -> None:
+        self._end_transition(notify=False)
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
@@ -138,6 +176,8 @@ class TinyAgentHub:
             if online:
                 # An agent that is up means the PC answers pings too.
                 self.ping_alive = True
+                if self._transition_target in (None, os):
+                    self._end_transition(notify=False)
             self._notify()
 
     @callback
@@ -207,6 +247,7 @@ class TinyAgentHub:
     async def async_boot(self) -> None:
         """Power on into the default OS (no-op when already on)."""
         if not self.is_on:
+            self._start_transition(None)
             await self.async_wake()
 
     async def async_boot_to(self, target: str) -> None:
@@ -216,11 +257,13 @@ class TinyAgentHub:
             return
         payload = json.dumps({"target": target, "expires": int(time.time()) + PENDING_TTL})
         await self._publish("pending_boot", payload, True)
+        self._start_transition(target)
         if self.active_os is None:
             # Off, or on but no agent yet: WoL is harmless if it is already
             # booting; the agent picks the flag up when it connects.
             await self.async_wake()
 
     async def async_shutdown(self) -> None:
+        self._end_transition()
         await self._publish("pending_boot", "", True)
         await self._publish("command", "shutdown", False)

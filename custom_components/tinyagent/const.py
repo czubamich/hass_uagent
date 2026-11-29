@@ -11,6 +11,7 @@ DEFAULT_BROADCAST = "255.255.255.255"
 
 PING_INTERVAL = 10  # seconds
 PENDING_TTL = 600  # seconds a boot-target flag stays valid
+BOOT_GRACE = 180  # seconds to show "booting" (on/unknown) after WoL or a switch
 
 OS_LINUX = "linux"
 OS_WINDOWS = "windows"
