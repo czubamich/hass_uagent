@@ -1,0 +1,83 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Dodaj komputer z dual bootem",
+        "description": "Najpierw zainstaluj tinyagent w obu systemach.",
+        "data": {
+          "name": "Nazwa",
+          "mac": "Adres MAC",
+          "host": "Adres IP lub nazwa hosta",
+          "topic_prefix": "Prefiks tematów MQTT",
+          "broadcast_address": "Adres broadcast dla Wake-on-LAN"
+        },
+        "data_description": {
+          "host": "Do pingowania; oba systemy używają tego samego adresu.",
+          "topic_prefix": "Musi zgadzać się z topic_prefix w tinyagent.toml na PC.",
+          "broadcast_address": "255.255.255.255 albo broadcast podsieci, np. 192.168.1.255."
+        }
+      }
+    },
+    "error": {
+      "invalid_mac": "Nieprawidłowy adres MAC",
+      "invalid_prefix": "Prefiks nie może być pusty ani zawierać + lub #",
+      "invalid_broadcast": "Nieprawidłowy adres IP"
+    },
+    "abort": {
+      "already_configured": "Ten komputer jest już skonfigurowany",
+      "mqtt_required": "Najpierw skonfiguruj integrację MQTT"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ustawienia TinyAgent",
+        "data": {
+          "host": "Adres IP lub nazwa hosta",
+          "topic_prefix": "Prefiks tematów MQTT",
+          "broadcast_address": "Adres broadcast dla Wake-on-LAN"
+        },
+        "data_description": {
+          "host": "Do pingowania; oba systemy używają tego samego adresu.",
+          "topic_prefix": "Musi zgadzać się z topic_prefix w tinyagent.toml na PC.",
+          "broadcast_address": "255.255.255.255 albo broadcast podsieci, np. 192.168.1.255."
+        }
+      }
+    },
+    "error": {
+      "invalid_mac": "Nieprawidłowy adres MAC",
+      "invalid_prefix": "Prefiks nie może być pusty ani zawierać + lub #",
+      "invalid_broadcast": "Nieprawidłowy adres IP"
+    }
+  },
+  "entity": {
+    "button": {
+      "boot": {
+        "name": "Włącz"
+      },
+      "boot_to_linux": {
+        "name": "Uruchom Linux"
+      },
+      "boot_to_windows": {
+        "name": "Uruchom Windows"
+      },
+      "shutdown": {
+        "name": "Wyłącz"
+      }
+    },
+    "sensor": {
+      "system": {
+        "name": "System",
+        "state": {
+          "linux": "Linux",
+          "windows": "Windows",
+          "unknown": "Nieznany",
+          "off": "Wyłączony"
+        }
+      },
+      "uptime": {
+        "name": "Czas działania"
+      }
+    }
+  }
+}
