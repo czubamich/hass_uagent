@@ -18,5 +18,6 @@ OS_WINDOWS = "windows"
 SYSTEMS = (OS_LINUX, OS_WINDOWS)
 
 SYSTEM_UNKNOWN = "unknown"
+SYSTEM_PENDING = "pending"  # booting/switching after a request from HA
 SYSTEM_OFF = "off"
 

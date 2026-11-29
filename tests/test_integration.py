@@ -151,7 +151,7 @@ async def test_magic_packet():
 async def test_booting_state_from_off(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
     assert states(hass)[:2] == ("off", "off")
     await press(hass, "boot")
-    assert states(hass)[:2] == ("on", "unknown")  # firmware/boot loader, no ping yet
+    assert states(hass)[:2] == ("on", "pending")  # firmware/boot loader, no ping yet
 
     async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "online")
     await hass.async_block_till_done()
@@ -160,11 +160,11 @@ async def test_booting_state_from_off(hass: HomeAssistant, entry, mqtt_mock, pin
 
 async def test_booting_state_bounce(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
     await press(hass, "boot_to_windows")
-    assert states(hass)[:2] == ("on", "unknown")
+    assert states(hass)[:2] == ("on", "pending")
     # Remembered OS comes up first on the way to Windows: still "unknown".
     async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "online")
     await hass.async_block_till_done()
-    assert states(hass)[:2] == ("on", "unknown")
+    assert states(hass)[:2] == ("on", "pending")
     async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
     async_fire_mqtt_message(hass, "tinyagent/pc/windows/availability", "online")
     await hass.async_block_till_done()

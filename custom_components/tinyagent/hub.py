@@ -27,6 +27,7 @@ from .const import (
     PENDING_TTL,
     PING_INTERVAL,
     SYSTEM_OFF,
+    SYSTEM_PENDING,
     SYSTEM_UNKNOWN,
     SYSTEMS,
 )
@@ -91,8 +92,8 @@ class TinyAgentHub:
         if not self.is_on:
             return SYSTEM_OFF
         active = self.active_os
-        if self.in_transition and self._transition_target not in (None, active):
-            return SYSTEM_UNKNOWN  # passing through the other OS on the way
+        if self.in_transition and (active is None or self._transition_target not in (None, active)):
+            return SYSTEM_PENDING  # booting, or passing through the other OS on the way
         return active or SYSTEM_UNKNOWN
 
     def _start_transition(self, target: str | None) -> None:

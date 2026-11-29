@@ -12,7 +12,7 @@ Two parts:
 | Entity | Values |
 |---|---|
 | `binary_sensor.pc` | on / off (ping or an agent online) |
-| `sensor.pc_system` | `linux` / `windows` / `unknown` (on, no agent yet) / `off` |
+| `sensor.pc_system` | `linux` / `windows` / `pending` (booting or switching after an HA request, up to 3 min) / `unknown` (on, no agent reporting) / `off` |
 | `sensor.pc_uptime` | boot time (timestamp) |
 | `button.pc_boot` | WoL into the default OS, no-op if on |
 | `button.pc_boot_to_linux` / `button.pc_boot_to_windows` | gets the PC into that OS from any state |
