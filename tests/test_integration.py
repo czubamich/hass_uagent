@@ -178,3 +178,17 @@ async def test_booting_state_times_out(hass: HomeAssistant, entry, mqtt_mock, pi
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert states(hass)[:2] == ("off", "off")
+
+
+async def test_pending_when_switching_running_os(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "online")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "linux")
+    await press(hass, "boot_to_windows")
+    assert states(hass)[:2] == ("on", "pending")  # immediately, before the reboot
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "pending")  # firmware + Limine
+    async_fire_mqtt_message(hass, "tinyagent/pc/windows/availability", "online")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "windows")
