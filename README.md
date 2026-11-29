@@ -17,6 +17,7 @@ Two parts:
 | `button.pc_boot` | WoL into the default OS, no-op if on |
 | `button.pc_boot_to_linux` / `button.pc_boot_to_windows` | gets the PC into that OS from any state |
 | `button.pc_shutdown` | powers off whichever OS is running |
+| `sensor.pc_agent_version` | version of the running agent (diagnostic) |
 
 ## How switching works
 
@@ -81,6 +82,13 @@ Add this repo in HACS as a custom repository (category *Integration*), install i
 - the topic prefix, which must match `topic_prefix` in the agent config;
 - the WoL broadcast address.
 
+## Updates
+
+- **Agent:** with `auto_update = true` (the default), the agent checks GitHub Releases 2 minutes after start and then every 6 hours. It downloads a newer release with the system `curl`, verifies it against its `.sha256`, swaps the binary and restarts its service. Only the agent restarts, not the PC. `tinyagent update` does the same on demand, and `tinyagent update --check` only reports.
+- **Integration:** updated through HACS.
+
+GitHub Actions builds a release when a `v*` tag is pushed.
+
 ## Agent CLI
 
 ```
@@ -88,6 +96,7 @@ tinyagent run [--dry-run]     foreground; --dry-run only logs BootNext/reboot/po
 tinyagent install | uninstall
 tinyagent list-boot
 tinyagent boot-next <linux|windows|XXXX>
+tinyagent update [--check]
 ```
 
 ## Development
