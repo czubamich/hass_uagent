@@ -30,11 +30,3 @@ def expected_lingering_timers() -> bool:
     # The mocked MQTT client from `mqtt_mock` leaves its own periodic timer.
     return True
 
-
-RELEASE_URL = "https://api.github.com/repos/czubamich/hass_uagent/releases/latest"
-
-
-@pytest.fixture(autouse=True)
-def github(aioclient_mock):
-    aioclient_mock.get(RELEASE_URL, status=404)
-    return aioclient_mock

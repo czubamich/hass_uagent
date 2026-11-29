@@ -77,14 +77,9 @@
       },
       "uptime": {
         "name": "Czas działania"
-      }
-    },
-    "update": {
-      "linux_agent": {
-        "name": "Agent Linux"
       },
-      "windows_agent": {
-        "name": "Agent Windows"
+      "agent_version": {
+        "name": "Wersja agenta"
       }
     }
   }

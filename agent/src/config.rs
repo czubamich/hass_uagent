@@ -16,7 +16,9 @@ pub struct Config {
     /// UEFI boot entry to use for Windows, same format as `linux_entry`.
     pub windows_entry: String,
     pub keepalive: u16,
-    /// GitHub repo ("owner/name") whose releases `tinyagent update` installs.
+    /// Check GitHub releases every few hours and update automatically.
+    pub auto_update: bool,
+    /// GitHub repo ("owner/name") whose releases are installed.
     pub update_repo: String,
 }
 
@@ -31,6 +33,7 @@ impl Default for Config {
             linux_entry: "Limine".into(),
             windows_entry: "Windows Boot Manager".into(),
             keepalive: 30,
+            auto_update: true,
             update_repo: "czubamich/hass_uagent".into(),
         }
     }
@@ -52,7 +55,9 @@ windows_entry = "Windows Boot Manager"
 
 keepalive = 30
 
-# Releases used by `tinyagent update` and the Home Assistant update entity.
+# Install new GitHub releases automatically (checked 2 min after start, then
+# every 6 h). `tinyagent update` updates manually.
+auto_update = true
 # update_repo = "czubamich/hass_uagent"
 "#;
 

@@ -85,7 +85,7 @@ async def test_states(hass: HomeAssistant, entry, mqtt_mock, ping, wol):
     )
     await hass.async_block_till_done()
     assert states(hass) == ("on", "linux", "2025-11-29T07:06:40+00:00")
-    assert hass.states.get("sensor.pc_system").attributes["agent_version"] == "0.1.0"
+    assert hass.states.get("sensor.pc_agent_version").state == "0.1.0"
 
     # Switch: linux goes offline, windows comes up.
     async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
