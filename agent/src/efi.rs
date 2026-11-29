@@ -34,8 +34,18 @@ pub fn boot_current() -> Option<u16> {
     platform::read_var("BootCurrent").ok().and_then(|d| u16_list(&d).first().copied())
 }
 
+fn access_hint(e: io::Error) -> io::Error {
+    let hint = if cfg!(windows) {
+        "run the terminal as Administrator"
+    } else {
+        "run as root; is the system booted in UEFI mode?"
+    };
+    io::Error::new(e.kind(), format!("cannot read UEFI variables: {e} ({hint})"))
+}
+
 pub fn entries() -> io::Result<Vec<BootEntry>> {
-    let mut nums = boot_order();
+    // Reading BootOrder first surfaces permission problems with a clear error.
+    let mut nums = u16_list(&platform::read_var("BootOrder").map_err(access_hint)?);
     for n in platform::extra_boot_numbers() {
         if !nums.contains(&n) {
             nums.push(n);
@@ -50,6 +60,7 @@ pub fn entries() -> io::Result<Vec<BootEntry>> {
     let mut out = Vec::new();
     for num in nums {
         if let Ok(data) = platform::read_var(&format!("Boot{num:04X}")) {
+            // Missing numbers are normal: Windows has to probe for entries.
             if let Some((attrs, desc)) = parse_load_option(&data) {
                 out.push(BootEntry { num, desc, active: attrs & 1 != 0 });
             }
@@ -85,7 +96,7 @@ pub fn resolve(spec: &str) -> io::Result<u16> {
 }
 
 pub fn set_boot_next(num: u16) -> io::Result<()> {
-    platform::write_var("BootNext", &num.to_le_bytes())
+    platform::write_var("BootNext", &num.to_le_bytes()).map_err(access_hint)
 }
 
 #[cfg(test)]
