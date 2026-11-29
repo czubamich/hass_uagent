@@ -46,11 +46,10 @@ fn curl(args: &[&str]) -> io::Result<Vec<u8>> {
 }
 
 pub fn latest(repo: &str) -> io::Result<Release> {
-    let body = curl(&[
-        "-H",
-        "Accept: application/vnd.github+json",
-        &format!("https://api.github.com/repos/{repo}/releases/latest"),
-    ])?;
+    // TINYAGENT_RELEASES_URL overrides the API endpoint (used for testing).
+    let url = std::env::var("TINYAGENT_RELEASES_URL")
+        .unwrap_or_else(|_| format!("https://api.github.com/repos/{repo}/releases/latest"));
+    let body = curl(&["-H", "Accept: application/vnd.github+json", &url])?;
     let v: serde_json::Value =
         serde_json::from_slice(&body).map_err(|e| io::Error::other(format!("bad release JSON: {e}")))?;
     let tag = v["tag_name"].as_str().unwrap_or_default().to_string();
