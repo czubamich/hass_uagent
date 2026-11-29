@@ -71,6 +71,7 @@
         "state": {
           "linux": "Linux",
           "windows": "Windows",
+          "pending": "Uruchamianie",
           "unknown": "Nieznany",
           "off": "Wyłączony"
         }
