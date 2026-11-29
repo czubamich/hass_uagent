@@ -8,7 +8,21 @@ permissions:
   contents: write
 
 jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match agent and integration versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_v=$(grep -m1 '^version' agent/Cargo.toml | cut -d'"' -f2)
+          manifest_v=$(python3 -c "import json;print(json.load(open('custom_components/tinyagent/manifest.json'))['version'])")
+          echo "tag=$tag cargo=$cargo_v manifest=$manifest_v"
+          # A mismatch would make every agent re-download the release forever.
+          [ "$tag" = "$cargo_v" ] && [ "$tag" = "$manifest_v" ]
+
   build:
+    needs: check-version
     strategy:
       matrix:
         include:
