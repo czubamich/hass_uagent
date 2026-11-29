@@ -95,6 +95,41 @@ pub fn resolve(spec: &str) -> io::Result<u16> {
         })
 }
 
+// ---------- Boot Loader Interface (systemd BLI, implemented by Limine) ----------
+
+const BLI_GUID: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
+const FEATURE_ENTRY_ONESHOT: u64 = 1 << 3;
+
+fn utf16_strings(data: &[u8]) -> Vec<String> {
+    let units: Vec<u16> = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    units
+        .split(|&u| u == 0)
+        .filter(|s| !s.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+/// True if the boot loader that started this OS supports one-shot entry selection.
+pub fn loader_supports_oneshot() -> bool {
+    platform::read_var_in(BLI_GUID, "LoaderFeatures")
+        .ok()
+        .and_then(|d| d.get(..8).map(|b| u64::from_le_bytes(b.try_into().unwrap())))
+        .is_some_and(|f| f & FEATURE_ENTRY_ONESHOT != 0)
+}
+
+/// Boot loader menu entry this OS was started from (e.g. "CachyOS.linux-cachyos").
+pub fn loader_entry_selected() -> Option<String> {
+    platform::read_var_in(BLI_GUID, "LoaderEntrySelected")
+        .ok()
+        .and_then(|d| utf16_strings(&d).into_iter().next())
+}
+
+/// Makes the boot loader pick `entry` on the next boot only.
+pub fn set_loader_oneshot(entry: &str) -> io::Result<()> {
+    let data: Vec<u8> = entry.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    platform::write_var_in(BLI_GUID, "LoaderEntryOneShot", &data).map_err(access_hint)
+}
+
 pub fn set_boot_next(num: u16) -> io::Result<()> {
     platform::write_var("BootNext", &num.to_le_bytes()).map_err(access_hint)
 }
@@ -102,6 +137,15 @@ pub fn set_boot_next(num: u16) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf16_list() {
+        let mut d = Vec::new();
+        for u in "A.b".encode_utf16().chain([0]).chain("C".encode_utf16()).chain([0]) {
+            d.extend(u.to_le_bytes());
+        }
+        assert_eq!(utf16_strings(&d), vec!["A.b", "C"]);
+    }
 
     #[test]
     fn parses_load_option() {

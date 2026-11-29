@@ -73,9 +73,22 @@ fn enable_privilege() -> io::Result<()> {
 }
 
 pub fn read_var(name: &str) -> io::Result<Vec<u8>> {
+    read_var_in(GLOBAL_GUID, name)
+}
+
+pub fn write_var(name: &str, data: &[u8]) -> io::Result<()> {
+    write_var_in(GLOBAL_GUID, name, data)
+}
+
+fn win_guid(guid: &str) -> String {
+    if guid.starts_with('{') { guid.to_string() } else { format!("{{{}}}", guid.to_uppercase()) }
+}
+
+/// `guid` in 8-4-4-4-12 form, with or without braces.
+pub fn read_var_in(guid: &str, name: &str) -> io::Result<Vec<u8>> {
     enable_privilege()?;
     let n = wide(name);
-    let g = wide(GLOBAL_GUID);
+    let g = wide(&win_guid(guid));
     let mut buf = vec![0u8; 8192];
     let len = unsafe {
         GetFirmwareEnvironmentVariableW(n.as_ptr(), g.as_ptr(), buf.as_mut_ptr().cast(), buf.len() as u32)
@@ -87,10 +100,10 @@ pub fn read_var(name: &str) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-pub fn write_var(name: &str, data: &[u8]) -> io::Result<()> {
+pub fn write_var_in(guid: &str, name: &str, data: &[u8]) -> io::Result<()> {
     enable_privilege()?;
     let n = wide(name);
-    let g = wide(GLOBAL_GUID);
+    let g = wide(&win_guid(guid));
     let ok = unsafe {
         SetFirmwareEnvironmentVariableExW(n.as_ptr(), g.as_ptr(), data.as_ptr().cast(), data.len() as u32, ATTRS)
     };

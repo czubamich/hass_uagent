@@ -26,7 +26,9 @@ Home Assistant sets a retained, one-shot flag `pending_boot = {"target": "window
 - **target is the running OS:** the agent clears the flag and does nothing else.
 - **target is the other OS:** the agent clears the flag, sets UEFI `BootNext` to the other OS and reboots right away.
 
-So a cold boot into Windows goes WoL → Limine → Linux, and the agent then reboots into Windows. The flag is cleared before any reboot, so a failure cannot cause a reboot loop. It also expires after 10 minutes, so a WoL that never arrives cannot take over a later manual boot.
+**With Limine (12.x, Boot Loader Interface):** each agent publishes the Limine menu entry it was booted from (`LoaderEntrySelected`). Switching then sets `BootNext` to Limine plus `LoaderEntryOneShot` to the target's entry. Every boot goes through Limine, so `remember_last_entry: yes` keeps working: a normal power-on (button or `boot`) starts the last-used OS, while HA's `boot_to_*` always reaches its target. Without the interface, the agent falls back to `BootNext` pointing straight at the target's UEFI entry.
+
+A cold boot into the OS that is not the default goes WoL → the default/remembered OS → its agent reboots into the target. The flag is cleared before any reboot, so a failure cannot cause a reboot loop. It also expires after 10 minutes, so a WoL that never arrives cannot take over a later manual boot.
 
 ### MQTT topics (`prefix` = `tinyagent/pc` by default)
 
@@ -36,6 +38,7 @@ So a cold boot into Windows goes WoL → Limine → Linux, and the agent then re
 | `{prefix}/{linux,windows}/state` | `{"os","boot_time","version"}` | yes | agent |
 | `{prefix}/pending_boot` | `{"target","expires"}` or empty | yes | HA (agent clears) |
 | `{prefix}/command` | `shutdown` | no | HA |
+| `{prefix}/{linux,windows}/loader_entry` | Limine entry id, e.g. `CachyOS.linux-cachyos` | yes | agent |
 
 ## Setup
 
