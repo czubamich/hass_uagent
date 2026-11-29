@@ -5,8 +5,7 @@
 //!   {prefix}/{os}/availability  "online" / "offline"   retained, LWT
 //!   {prefix}/{os}/state         {"os","boot_time","version"} retained
 //!   {prefix}/pending_boot       {"target":"linux|windows","expires":unix} retained, set by HA
-//!   {prefix}/command            "shutdown" / "update" not retained, set by HA
-//!   {prefix}/{os}/update_status {"result","version","error"} not retained
+//!   {prefix}/command            "shutdown"            not retained, set by HA
 
 use crate::config::Config;
 use crate::mqtt::{Client, Options, Will};
@@ -40,7 +39,6 @@ struct Topics {
     state: String,
     pending: String,
     command: String,
-    update_status: String,
 }
 
 fn now() -> u64 {
@@ -66,7 +64,6 @@ pub fn run(cfg: &Config) {
         state: format!("{p}/{os}/state"),
         pending: format!("{p}/pending_boot"),
         command: format!("{p}/command"),
-        update_status: format!("{p}/{os}/update_status"),
     };
     let opts = Options {
         host: cfg.broker_host.clone(),
@@ -78,6 +75,10 @@ pub fn run(cfg: &Config) {
         will: Some(Will { topic: t.availability.clone(), payload: b"offline".to_vec(), retain: true }),
     };
     platform::cleanup_after_update();
+    if cfg.auto_update {
+        let repo = cfg.update_repo.clone();
+        std::thread::spawn(move || auto_update_loop(&repo));
+    }
     log!("tinyagent {} ({os}) starting, broker {}:{}", env!("CARGO_PKG_VERSION"), cfg.broker_host, cfg.broker_port);
 
     let mut backoff = Duration::from_millis(250);
@@ -158,7 +159,6 @@ fn session(c: &mut Client, cfg: &Config, t: &Topics) -> io::Result<Action> {
                     log!("shutdown requested");
                     return Ok(Action::Poweroff);
                 }
-                "update" => handle_update(c, cfg, t)?,
                 other => log!("unknown command: {other}"),
             }
         }
@@ -209,27 +209,28 @@ fn handle_pending(c: &mut Client, cfg: &Config, t: &Topics, payload: &[u8]) -> i
     Ok(Action::Reboot)
 }
 
-fn handle_update(c: &mut Client, cfg: &Config, t: &Topics) -> io::Result<()> {
-    log!("update requested");
-    let status = match update::update(&cfg.update_repo, false) {
-        Ok(update::Outcome::Updated(tag)) => {
-            log!("updated to {tag}, restarting service");
-            serde_json::json!({"result": "updated", "version": tag})
+
+const FIRST_CHECK: Duration = Duration::from_secs(120);
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+/// Background check; on success restarts the service, which stops this
+/// process through the normal shutdown path (offline is published).
+fn auto_update_loop(repo: &str) {
+    sleep_unless_stopping(FIRST_CHECK);
+    while !stopping() {
+        match update::update(repo, dry()) {
+            Ok(update::Outcome::Updated(tag)) => {
+                log!("auto-update: installed {tag}, restarting service");
+                match platform::restart_service() {
+                    Ok(true) => return,
+                    Ok(false) => log!("auto-update: service not running, new version starts next time"),
+                    Err(e) => log!("auto-update: restart failed: {e}"),
+                }
+            }
+            Ok(update::Outcome::Available(tag)) => log!("dry-run: update {tag} available"),
+            Ok(update::Outcome::UpToDate(_)) => {}
+            Err(e) => log!("auto-update: check failed: {e}"),
         }
-        Ok(update::Outcome::UpToDate(tag) | update::Outcome::Available(tag)) => {
-            log!("already up to date ({tag})");
-            serde_json::json!({"result": "up_to_date", "version": tag})
-        }
-        Err(e) => {
-            log!("update failed: {e}");
-            serde_json::json!({"result": "failed", "error": e.to_string()})
-        }
-    };
-    c.publish(&t.update_status, status.to_string().as_bytes(), false)?;
-    if status["result"] == "updated" {
-        if let Err(e) = platform::restart_service() {
-            log!("restart after update failed: {e}");
-        }
+        sleep_unless_stopping(CHECK_EVERY);
     }
-    Ok(())
 }

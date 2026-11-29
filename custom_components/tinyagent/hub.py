@@ -14,8 +14,6 @@ from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
@@ -24,14 +22,11 @@ from .const import (
     CONF_BROADCAST,
     CONF_TOPIC_PREFIX,
     DEFAULT_BROADCAST,
-    GITHUB_REPO,
     PENDING_TTL,
     PING_INTERVAL,
-    RELEASE_CHECK_INTERVAL,
     SYSTEM_OFF,
     SYSTEM_UNKNOWN,
     SYSTEMS,
-    UPDATE_TIMEOUT,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,11 +62,7 @@ class TinyAgentHub:
         self.ping_alive = False
         self._privileged: bool | None = False
         self._unsubs: list = []
-        self.latest_tag: str | None = None
-        self.latest_url: str | None = None
-        self.latest_notes: str | None = None
-        self.updating: str | None = None
-        self._update_result: dict[str, asyncio.Future] = {}
+
 
     # ---------- derived state ----------
 
@@ -113,26 +104,14 @@ class TinyAgentHub:
             await mqtt.async_subscribe(self.hass, f"{self.prefix}/+/state", self._on_state)
         )
         self._unsubs.append(
-            await mqtt.async_subscribe(
-                self.hass, f"{self.prefix}/+/update_status", self._on_update_status
-            )
-        )
-        self._unsubs.append(
             async_track_time_interval(
                 self.hass, self._async_ping, timedelta(seconds=PING_INTERVAL)
-            )
-        )
-        self._unsubs.append(
-            async_track_time_interval(
-                self.hass, self.async_check_release, timedelta(seconds=RELEASE_CHECK_INTERVAL)
             )
         )
         self.entry.async_create_background_task(
             self.hass, self._async_ping(), "tinyagent initial ping"
         )
-        self.entry.async_create_background_task(
-            self.hass, self.async_check_release(), "tinyagent release check"
-        )
+
 
     async def async_stop(self) -> None:
         for unsub in self._unsubs:
@@ -175,75 +154,6 @@ class TinyAgentHub:
         st.boot_time = data.get("boot_time") or None
         st.version = data.get("version")
         self._notify()
-
-    @callback
-    def _on_update_status(self, msg: mqtt.ReceiveMessage) -> None:
-        os = self._os_from_topic(msg.topic)
-        fut = self._update_result.get(os) if os else None
-        if fut is None or fut.done():
-            return
-        try:
-            fut.set_result(json.loads(msg.payload))
-        except ValueError:
-            fut.set_result({"result": "failed", "error": f"bad status: {msg.payload}"})
-
-    # ---------- updates ----------
-
-    @property
-    def latest_version(self) -> str | None:
-        return self.latest_tag.lstrip("v") if self.latest_tag else None
-
-    async def async_check_release(self, _now=None) -> None:
-        url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-        try:
-            async with async_get_clientsession(self.hass).get(
-                url, headers={"Accept": "application/vnd.github+json"}, timeout=30
-            ) as resp:
-                if resp.status == 404:
-                    return  # no release yet
-                resp.raise_for_status()
-                data = await resp.json()
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Release check failed: %s", err)
-            return
-        self.latest_tag = data.get("tag_name")
-        self.latest_url = data.get("html_url")
-        self.latest_notes = data.get("body")
-        self._notify()
-
-    async def async_update_agent(self, os: str) -> None:
-        """Ask the running agent `os` to update itself and wait for the result."""
-        if not self.agents[os].online:
-            raise HomeAssistantError(f"The {os} agent is not running; boot {os} first")
-        if self.updating:
-            raise HomeAssistantError("An update is already in progress")
-        fut: asyncio.Future = self.hass.loop.create_future()
-        self._update_result[os] = fut
-        self.updating = os
-        self._notify()
-        deadline = time.monotonic() + UPDATE_TIMEOUT
-        try:
-            await self._publish("command", "update", False)
-            async with asyncio.timeout(UPDATE_TIMEOUT):
-                status = await fut
-            result = status.get("result")
-            if result == "failed":
-                raise HomeAssistantError(f"Agent update failed: {status.get('error')}")
-            if result == "updated":
-                # Wait for the restarted agent to report the new version.
-                want = str(status.get("version", "")).lstrip("v")
-                while self.agents[os].version != want:
-                    if time.monotonic() > deadline:
-                        raise HomeAssistantError(
-                            f"Agent updated to {want} but did not come back in time"
-                        )
-                    await asyncio.sleep(1)
-        except TimeoutError as err:
-            raise HomeAssistantError("No response from the agent") from err
-        finally:
-            self._update_result.pop(os, None)
-            self.updating = None
-            self._notify()
 
     # ---------- ping ----------
 
