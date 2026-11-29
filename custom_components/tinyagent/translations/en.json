@@ -1,0 +1,83 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add dual-boot PC",
+        "description": "Install tinyagent on both systems first.",
+        "data": {
+          "name": "Name",
+          "mac": "MAC address",
+          "host": "IP address or hostname",
+          "topic_prefix": "MQTT topic prefix",
+          "broadcast_address": "Wake-on-LAN broadcast address"
+        },
+        "data_description": {
+          "host": "Used for ping; both systems share it.",
+          "topic_prefix": "Must match topic_prefix in tinyagent.toml on the PC.",
+          "broadcast_address": "255.255.255.255, or your subnet broadcast like 192.168.1.255."
+        }
+      }
+    },
+    "error": {
+      "invalid_mac": "Invalid MAC address",
+      "invalid_prefix": "Prefix must not be empty or contain + or #",
+      "invalid_broadcast": "Invalid IP address"
+    },
+    "abort": {
+      "already_configured": "This PC is already configured",
+      "mqtt_required": "Set up the MQTT integration first"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "TinyAgent settings",
+        "data": {
+          "host": "IP address or hostname",
+          "topic_prefix": "MQTT topic prefix",
+          "broadcast_address": "Wake-on-LAN broadcast address"
+        },
+        "data_description": {
+          "host": "Used for ping; both systems share it.",
+          "topic_prefix": "Must match topic_prefix in tinyagent.toml on the PC.",
+          "broadcast_address": "255.255.255.255, or your subnet broadcast like 192.168.1.255."
+        }
+      }
+    },
+    "error": {
+      "invalid_mac": "Invalid MAC address",
+      "invalid_prefix": "Prefix must not be empty or contain + or #",
+      "invalid_broadcast": "Invalid IP address"
+    }
+  },
+  "entity": {
+    "button": {
+      "boot": {
+        "name": "Boot"
+      },
+      "boot_to_linux": {
+        "name": "Boot to Linux"
+      },
+      "boot_to_windows": {
+        "name": "Boot to Windows"
+      },
+      "shutdown": {
+        "name": "Shutdown"
+      }
+    },
+    "sensor": {
+      "system": {
+        "name": "System",
+        "state": {
+          "linux": "Linux",
+          "windows": "Windows",
+          "unknown": "Unknown",
+          "off": "Off"
+        }
+      },
+      "uptime": {
+        "name": "Uptime"
+      }
+    }
+  }
+}

@@ -1,0 +1,146 @@
+import json
+import time
+
+import pytest
+
+from homeassistant import config_entries
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_mqtt_message,
+)
+
+from custom_components.tinyagent.const import DOMAIN
+from custom_components.tinyagent.hub import magic_packet
+
+DATA = {
+    "name": "PC",
+    "mac": "aa:bb:cc:dd:ee:ff",
+    "host": "192.168.1.50",
+    "topic_prefix": "tinyagent/pc",
+    "broadcast_address": "255.255.255.255",
+}
+
+
+@pytest.fixture
+async def entry(hass, mqtt_mock, ping, wol):
+    e = MockConfigEntry(domain=DOMAIN, data=DATA, unique_id=DATA["mac"], title="PC")
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
+    yield e
+    if e.state is config_entries.ConfigEntryState.LOADED:
+        assert await hass.config_entries.async_unload(e.entry_id)
+        await hass.async_block_till_done()
+
+
+def states(hass):
+    return (
+        hass.states.get("binary_sensor.pc").state,
+        hass.states.get("sensor.pc_system").state,
+        hass.states.get("sensor.pc_uptime").state,
+    )
+
+
+def published(mqtt_mock):
+    return [(c.args[0], c.args[1], c.args[3]) for c in mqtt_mock.async_publish.call_args_list]
+
+
+async def press(hass, key):
+    await hass.services.async_call("button", "press", {"entity_id": f"button.pc_{key}"}, blocking=True)
+    await hass.async_block_till_done()
+
+
+async def test_config_flow(hass: HomeAssistant, mqtt_mock, ping, wol):
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert r["type"] is FlowResultType.FORM
+    bad = {**DATA, "mac": "nope", "topic_prefix": "a/#"}
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], bad)
+    assert r["errors"] == {"mac": "invalid_mac", "topic_prefix": "invalid_prefix"}
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {**DATA, "mac": "AA-BB-CC-DD-EE-FF", "topic_prefix": "tinyagent/pc/"}
+    )
+    assert r["type"] is FlowResultType.CREATE_ENTRY
+    assert r["data"]["mac"] == "aa:bb:cc:dd:ee:ff"
+    assert r["data"]["topic_prefix"] == "tinyagent/pc"
+    await hass.async_block_till_done()
+    e = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(e.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_states(hass: HomeAssistant, entry, mqtt_mock, ping, wol):
+    assert states(hass) == ("off", "off", "unknown")
+
+    hub = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    ping.return_value = True
+    await hub._async_ping()
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "unknown")
+
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "online")
+    async_fire_mqtt_message(
+        hass, "tinyagent/pc/linux/state", json.dumps({"os": "linux", "boot_time": 1764400000, "version": "0.1.0"})
+    )
+    await hass.async_block_till_done()
+    assert states(hass) == ("on", "linux", "2025-11-29T07:06:40+00:00")
+    assert hass.states.get("sensor.pc_system").attributes["agent_version"] == "0.1.0"
+
+    # Switch: linux goes offline, windows comes up.
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "unknown")
+    async_fire_mqtt_message(hass, "tinyagent/pc/windows/availability", "online")
+    await hass.async_block_till_done()
+    assert states(hass)[1] == "windows"
+
+    async_fire_mqtt_message(hass, "tinyagent/pc/windows/availability", "offline")
+    ping.return_value = False
+    await hub._async_ping()
+    await hass.async_block_till_done()
+    assert states(hass) == ("off", "off", "unknown")
+
+
+async def test_buttons_when_off(hass: HomeAssistant, entry, mqtt_mock, ping, wol):
+    await press(hass, "boot")
+    assert wol.call_count == 1
+    assert published(mqtt_mock) == []
+
+    await press(hass, "boot_to_windows")
+    assert wol.call_count == 2
+    (topic, payload, retain), = published(mqtt_mock)
+    assert topic == "tinyagent/pc/pending_boot" and retain
+    p = json.loads(payload)
+    assert p["target"] == "windows" and p["expires"] > time.time() + 500
+
+
+async def test_buttons_when_running(hass: HomeAssistant, entry, mqtt_mock, ping, wol):
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "online")
+    await hass.async_block_till_done()
+
+    await press(hass, "boot")
+    await press(hass, "boot_to_linux")  # already there: just clears the flag
+    assert published(mqtt_mock) == [("tinyagent/pc/pending_boot", "", True)]
+    mqtt_mock.async_publish.reset_mock()
+
+    await press(hass, "boot_to_windows")  # running: flag only, no WoL
+    assert wol.call_count == 0
+    assert json.loads(published(mqtt_mock)[0][1])["target"] == "windows"
+    mqtt_mock.async_publish.reset_mock()
+
+    await press(hass, "shutdown")
+    assert published(mqtt_mock) == [
+        ("tinyagent/pc/pending_boot", "", True),
+        ("tinyagent/pc/command", "shutdown", False),
+    ]
+
+
+async def test_unload(hass: HomeAssistant, entry):
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_magic_packet():
+    p = magic_packet("aa:bb:cc:dd:ee:ff")
+    assert len(p) == 102 and p[:6] == b"\xff" * 6 and p[6:12] == bytes.fromhex("aabbccddeeff")
