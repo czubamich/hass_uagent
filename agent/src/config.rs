@@ -16,6 +16,10 @@ pub struct Config {
     /// UEFI boot entry to use for Windows, same format as `linux_entry`.
     pub windows_entry: String,
     pub keepalive: u16,
+    /// Boot loader (Limine) menu entries to select one-shot. Normally learned
+    /// automatically: each agent publishes the entry it was booted from.
+    pub loader_linux_entry: Option<String>,
+    pub loader_windows_entry: Option<String>,
     /// Check GitHub releases every few hours and update automatically.
     pub auto_update: bool,
     /// GitHub repo ("owner/name") whose releases are installed.
@@ -33,6 +37,8 @@ impl Default for Config {
             linux_entry: "Limine".into(),
             windows_entry: "Windows Boot Manager".into(),
             keepalive: 30,
+            loader_linux_entry: None,
+            loader_windows_entry: None,
             auto_update: true,
             update_repo: "czubamich/hass_uagent".into(),
         }
@@ -50,8 +56,15 @@ topic_prefix = "tinyagent/pc"
 
 # UEFI boot entries ("tinyagent list-boot" shows them).
 # Either 4 hex digits like "0003" or part of the entry description.
+# linux_entry is the boot loader (Limine) that starts Linux.
 linux_entry = "Limine"
 windows_entry = "Windows Boot Manager"
+
+# With Limine's Boot Loader Interface, both targets boot through Limine and its
+# menu entry is picked one-shot, so remember_last_entry keeps working for
+# normal power-ons. Entries are learned automatically; override if needed:
+# loader_linux_entry = "CachyOS.linux-cachyos"
+# loader_windows_entry = "Windows"
 
 keepalive = 30
 
@@ -81,6 +94,11 @@ pub fn load(path: &PathBuf) -> Result<Config, String> {
     }
     if cfg.password.as_deref() == Some("") {
         cfg.password = None;
+    }
+    for v in [&mut cfg.loader_linux_entry, &mut cfg.loader_windows_entry] {
+        if v.as_deref().is_some_and(|s| s.trim().is_empty()) {
+            *v = None;
+        }
     }
     Ok(cfg)
 }

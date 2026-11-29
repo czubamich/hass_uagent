@@ -15,12 +15,17 @@ const FS_IOC_GETFLAGS: libc::c_ulong = 0x8008_6601;
 const FS_IOC_SETFLAGS: libc::c_ulong = 0x4008_6602;
 const FS_IMMUTABLE_FL: libc::c_int = 0x10;
 
-fn var_path(name: &str) -> String {
-    format!("{EFIVARS}/{name}-{GLOBAL_GUID}")
+pub fn read_var(name: &str) -> io::Result<Vec<u8>> {
+    read_var_in(GLOBAL_GUID, name)
 }
 
-pub fn read_var(name: &str) -> io::Result<Vec<u8>> {
-    let d = fs::read(var_path(name))?;
+pub fn write_var(name: &str, data: &[u8]) -> io::Result<()> {
+    write_var_in(GLOBAL_GUID, name, data)
+}
+
+/// `guid` in lowercase 8-4-4-4-12 form.
+pub fn read_var_in(guid: &str, name: &str) -> io::Result<Vec<u8>> {
+    let d = fs::read(format!("{EFIVARS}/{name}-{guid}"))?;
     Ok(d.get(4..).unwrap_or_default().to_vec())
 }
 
@@ -36,8 +41,8 @@ fn clear_immutable(path: &str) {
     }
 }
 
-pub fn write_var(name: &str, data: &[u8]) -> io::Result<()> {
-    let path = var_path(name);
+pub fn write_var_in(guid: &str, name: &str, data: &[u8]) -> io::Result<()> {
+    let path = format!("{EFIVARS}/{name}-{guid}");
     clear_immutable(&path);
     let mut buf = ATTRS.to_le_bytes().to_vec();
     buf.extend_from_slice(data);

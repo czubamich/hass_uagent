@@ -100,6 +100,11 @@ fn list_boot(path: &PathBuf) -> Result<(), String> {
         let act = if e.active { "" } else { " (inactive)" };
         println!("{mark} Boot{:04X}  {}{act}", e.num, e.desc);
     }
+    println!(
+        "Boot loader: one-shot entries {}, this OS booted from {}",
+        if efi::loader_supports_oneshot() { "supported" } else { "not supported" },
+        efi::loader_entry_selected().map(|e| format!("\"{e}\"")).unwrap_or_else(|| "-".into())
+    );
     for (os, spec) in [("linux", &cfg.linux_entry), ("windows", &cfg.windows_entry)] {
         match efi::resolve(spec) {
             Ok(n) => println!("{os:8} -> Boot{n:04X}  (\"{spec}\")"),

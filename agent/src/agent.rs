@@ -6,11 +6,13 @@
 //!   {prefix}/{os}/state         {"os","boot_time","version"} retained
 //!   {prefix}/pending_boot       {"target":"linux|windows","expires":unix} retained, set by HA
 //!   {prefix}/command            "shutdown"            not retained, set by HA
+//!   {prefix}/{os}/loader_entry  Limine menu entry the OS booted from, retained
 
 use crate::config::Config;
 use crate::mqtt::{Client, Options, Will};
 use crate::{efi, log, platform, update};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -39,6 +41,8 @@ struct Topics {
     state: String,
     pending: String,
     command: String,
+    loader_entry: String,
+    loader_entries: String,
 }
 
 fn now() -> u64 {
@@ -64,6 +68,8 @@ pub fn run(cfg: &Config) {
         state: format!("{p}/{os}/state"),
         pending: format!("{p}/pending_boot"),
         command: format!("{p}/command"),
+        loader_entry: format!("{p}/{os}/loader_entry"),
+        loader_entries: format!("{p}/+/loader_entry"),
     };
     let opts = Options {
         host: cfg.broker_host.clone(),
@@ -83,6 +89,8 @@ pub fn run(cfg: &Config) {
 
     let mut backoff = Duration::from_millis(250);
     let mut last_err = String::new();
+    // os -> boot loader entry, as published by the agents.
+    let mut known: HashMap<String, String> = HashMap::new();
     while !stopping() {
         let mut c = match Client::connect(&opts) {
             Ok(c) => c,
@@ -101,7 +109,7 @@ pub fn run(cfg: &Config) {
         backoff = Duration::from_millis(250);
         last_err.clear();
 
-        match session(&mut c, cfg, &t) {
+        match session(&mut c, cfg, &t, &mut known) {
             Ok(action) => {
                 let _ = c.publish(&t.availability, b"offline", true);
                 c.disconnect();
@@ -133,7 +141,25 @@ pub fn run(cfg: &Config) {
     log!("stopped");
 }
 
-fn session(c: &mut Client, cfg: &Config, t: &Topics) -> io::Result<Action> {
+/// The Limine entry to advertise for this OS, if Limine supports one-shot entries.
+fn own_loader_entry() -> Option<String> {
+    if !efi::loader_supports_oneshot() {
+        return None;
+    }
+    let e = efi::loader_entry_selected()?;
+    // Booting a snapshot is a one-off recovery; don't make it the target.
+    if e.to_lowercase().contains("snapshot") {
+        return None;
+    }
+    Some(e)
+}
+
+fn session(
+    c: &mut Client,
+    cfg: &Config,
+    t: &Topics,
+    known: &mut HashMap<String, String>,
+) -> io::Result<Action> {
     let state = serde_json::json!({
         "os": platform::OS_NAME,
         "boot_time": platform::boot_time(),
@@ -141,15 +167,28 @@ fn session(c: &mut Client, cfg: &Config, t: &Topics) -> io::Result<Action> {
     });
     c.publish(&t.availability, b"online", true)?;
     c.publish(&t.state, state.to_string().as_bytes(), true)?;
-    c.subscribe(&[&t.pending, &t.command])?;
+    if let Some(e) = own_loader_entry() {
+        c.publish(&t.loader_entry, e.as_bytes(), true)?;
+        known.insert(platform::OS_NAME.into(), e);
+    }
+    // loader_entry first: its retained messages then arrive before pending_boot.
+    c.subscribe(&[&t.loader_entries, &t.pending, &t.command])?;
+    let prefix = t.pending.trim_end_matches("pending_boot");
 
     while !stopping() {
         let Some(msg) = c.poll()? else { continue };
-        if msg.topic == t.pending {
+        if let Some(os) = msg.topic.strip_prefix(prefix).and_then(|r| r.strip_suffix("/loader_entry")) {
+            let v = String::from_utf8_lossy(&msg.payload).trim().to_string();
+            if v.is_empty() {
+                known.remove(os);
+            } else {
+                known.insert(os.to_string(), v);
+            }
+        } else if msg.topic == t.pending {
             if msg.payload.is_empty() {
                 continue; // flag cleared
             }
-            let action = handle_pending(c, cfg, t, &msg.payload)?;
+            let action = handle_pending(c, cfg, t, known, &msg.payload)?;
             if !matches!(action, Action::None) {
                 return Ok(action);
             }
@@ -166,7 +205,13 @@ fn session(c: &mut Client, cfg: &Config, t: &Topics) -> io::Result<Action> {
     Ok(Action::None)
 }
 
-fn handle_pending(c: &mut Client, cfg: &Config, t: &Topics, payload: &[u8]) -> io::Result<Action> {
+fn handle_pending(
+    c: &mut Client,
+    cfg: &Config,
+    t: &Topics,
+    known: &HashMap<String, String>,
+    payload: &[u8],
+) -> io::Result<Action> {
     // The flag is one-shot: whatever happens next, clear it so a failure can
     // never turn into a reboot loop.
     c.publish(&t.pending, b"", true)?;
@@ -186,26 +231,41 @@ fn handle_pending(c: &mut Client, cfg: &Config, t: &Topics, payload: &[u8]) -> i
         log!("pending_boot target is the running OS, nothing to do");
         return Ok(Action::None);
     }
-    let spec = match p.target.as_str() {
-        "linux" => &cfg.linux_entry,
-        "windows" => &cfg.windows_entry,
+    let (uefi_spec, loader_override) = match p.target.as_str() {
+        "linux" => (&cfg.linux_entry, &cfg.loader_linux_entry),
+        "windows" => (&cfg.windows_entry, &cfg.loader_windows_entry),
         other => {
             log!("ignoring pending_boot with unknown target {other}");
             return Ok(Action::None);
         }
     };
+    // Preferred: boot Limine and select the target's menu entry one-shot, so
+    // Limine's remember_last_entry also records this boot.
+    let loader_entry = loader_override.clone().or_else(|| known.get(&p.target).cloned());
     if dry() {
-        log!("dry-run: would set BootNext to \"{spec}\" ({})", p.target);
+        match &loader_entry {
+            Some(e) => log!("dry-run: would set LoaderEntryOneShot \"{e}\" + BootNext \"{}\"", cfg.linux_entry),
+            None => log!("dry-run: would set BootNext to \"{uefi_spec}\" ({})", p.target),
+        }
         return Ok(Action::Reboot);
     }
-    let entry = match efi::resolve(spec).and_then(|n| efi::set_boot_next(n).map(|_| n)) {
-        Ok(n) => n,
+    let result = match &loader_entry {
+        Some(e) => efi::set_loader_oneshot(e)
+            .and_then(|_| efi::resolve(&cfg.linux_entry))
+            .and_then(|n| efi::set_boot_next(n).map(|_| format!("{n:04X} + loader entry \"{e}\"")))
+            .or_else(|err| {
+                log!("one-shot loader entry failed ({err}), falling back to BootNext only");
+                efi::resolve(uefi_spec).and_then(|n| efi::set_boot_next(n).map(|_| format!("{n:04X}")))
+            }),
+        None => efi::resolve(uefi_spec).and_then(|n| efi::set_boot_next(n).map(|_| format!("{n:04X}"))),
+    };
+    match result {
+        Ok(desc) => log!("BootNext set to {desc} ({}), rebooting", p.target),
         Err(e) => {
-            log!("cannot set BootNext for {}: {e}", p.target);
+            log!("cannot set boot target {}: {e}", p.target);
             return Ok(Action::None);
         }
-    };
-    log!("BootNext set to {entry:04X} ({}), rebooting", p.target);
+    }
     Ok(Action::Reboot)
 }
 
