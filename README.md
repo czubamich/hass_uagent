@@ -19,6 +19,10 @@ Two parts:
 | `button.pc_shutdown` | powers off whichever OS is running |
 | `sensor.pc_agent_version` | version of the running agent (diagnostic) |
 
+## Several PCs, single-OS PCs
+
+Add the integration once per PC. Each PC needs its own MAC and its own topic prefix (e.g. `tinyagent/desktop`, `tinyagent/laptop`), matching `topic_prefix` in that PC's agent config. Under *Operating systems on this PC*, pick Linux, Windows or both. With a single OS you get only *Boot* and *Shutdown* plus the status sensors; the agent works the same on single-OS machines.
+
 ## How switching works
 
 Home Assistant sets a retained, one-shot flag `pending_boot = {"target": "windows", "expires": ...}` and sends WoL if the PC is off. Whichever agent is running picks it up:
@@ -83,7 +87,8 @@ Use the same `tinyagent.toml` settings on both systems. `linux_entry` and `windo
 Add this repo in HACS as a custom repository (category *Integration*), install it, restart HA, then go to *Settings → Devices → Add integration → TinyAgent*. Enter:
 - the PC's MAC and IP (both systems share them);
 - the topic prefix, which must match `topic_prefix` in the agent config;
-- the WoL broadcast address.
+- the WoL broadcast address;
+- the operating systems installed on the PC.
 
 ## Updates
 

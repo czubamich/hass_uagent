@@ -10,28 +10,45 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
 from .const import (
     CONF_BROADCAST,
+    CONF_SYSTEMS,
     CONF_TOPIC_PREFIX,
     DEFAULT_BROADCAST,
     DEFAULT_NAME,
     DEFAULT_TOPIC_PREFIX,
     DOMAIN,
+    SYSTEMS,
 )
 
 MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]?){5}[0-9a-f]{2}$", re.IGNORECASE)
 
 
-def _validate(data: dict[str, Any]) -> dict[str, str]:
+def _validate(
+    hass: HomeAssistant, data: dict[str, Any], entry_id: str | None = None
+) -> dict[str, str]:
     errors: dict[str, str] = {}
     if CONF_MAC in data and not MAC_RE.match(data[CONF_MAC].strip()):
         errors[CONF_MAC] = "invalid_mac"
     prefix = data.get(CONF_TOPIC_PREFIX, "").strip().strip("/")
     if not prefix or any(c in prefix for c in "#+"):
         errors[CONF_TOPIC_PREFIX] = "invalid_prefix"
+    elif any(
+        e.entry_id != entry_id
+        and {**e.data, **e.options}.get(CONF_TOPIC_PREFIX, "").strip("/") == prefix
+        for e in hass.config_entries.async_entries(DOMAIN)
+    ):
+        errors[CONF_TOPIC_PREFIX] = "prefix_in_use"
+    if CONF_SYSTEMS in data and not data[CONF_SYSTEMS]:
+        errors[CONF_SYSTEMS] = "no_system"
     try:
         ipaddress.ip_address(data.get(CONF_BROADCAST, DEFAULT_BROADCAST).strip())
     except ValueError:
@@ -53,6 +70,14 @@ def _connection_schema(d: dict[str, Any]) -> dict:
         vol.Required(CONF_HOST, default=d.get(CONF_HOST, "")): str,
         vol.Required(CONF_TOPIC_PREFIX, default=d.get(CONF_TOPIC_PREFIX, DEFAULT_TOPIC_PREFIX)): str,
         vol.Required(CONF_BROADCAST, default=d.get(CONF_BROADCAST, DEFAULT_BROADCAST)): str,
+        vol.Required(CONF_SYSTEMS, default=d.get(CONF_SYSTEMS, list(SYSTEMS))): SelectSelector(
+            SelectSelectorConfig(
+                options=list(SYSTEMS),
+                multiple=True,
+                mode=SelectSelectorMode.LIST,
+                translation_key=CONF_SYSTEMS,
+            )
+        ),
     }
 
 
@@ -64,7 +89,7 @@ class TinyAgentConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="mqtt_required")
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _validate(user_input)
+            errors = _validate(self.hass, user_input)
             if not errors:
                 data = _clean(user_input)
                 await self.async_set_unique_id(data[CONF_MAC])
@@ -90,7 +115,7 @@ class TinyAgentOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _validate(user_input)
+            errors = _validate(self.hass, user_input, self.config_entry.entry_id)
             if not errors:
                 return self.async_create_entry(data=_clean(user_input))
         current = {**self.config_entry.data, **self.config_entry.options, **(user_input or {})}

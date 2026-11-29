@@ -273,3 +273,53 @@ async def test_ha_clears_expired_flag(hass: HomeAssistant, entry, mqtt_mock, pin
     )
     await hass.async_block_till_done()
     assert published(mqtt_mock) == [("tinyagent/pc/pending_boot", "", True)]
+
+
+async def test_single_os_has_no_switch_buttons(hass: HomeAssistant, mqtt_mock, ping, wol):
+    e = MockConfigEntry(
+        domain=DOMAIN,
+        data={**DATA, "mac": "11:22:33:44:55:66", "name": "Laptop", "topic_prefix": "tinyagent/laptop", "systems": ["windows"]},
+        unique_id="11:22:33:44:55:66",
+        title="Laptop",
+    )
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("button.laptop_boot") is not None
+    assert hass.states.get("button.laptop_shutdown") is not None
+    assert hass.states.get("button.laptop_boot_to_linux") is None
+    assert hass.states.get("button.laptop_boot_to_windows") is None
+    async_fire_mqtt_message(hass, "tinyagent/laptop/windows/availability", "online")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.laptop_system").state == "windows"
+    assert await hass.config_entries.async_unload(e.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_two_pcs_need_distinct_prefixes(hass: HomeAssistant, entry, mqtt_mock, ping, wol):
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {**DATA, "mac": "11:22:33:44:55:66", "name": "Laptop", "systems": ["linux"]}
+    )
+    assert r["errors"] == {"topic_prefix": "prefix_in_use"}
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {**DATA, "mac": "11:22:33:44:55:66", "name": "Laptop", "topic_prefix": "tinyagent/laptop", "systems": []}
+    )
+    assert r["errors"] == {"systems": "no_system"}
+
+
+async def test_switching_to_single_os_removes_buttons(hass: HomeAssistant, entry, mqtt_mock, ping, wol):
+    assert hass.states.get("button.pc_boot_to_windows") is not None
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(
+        r["flow_id"],
+        {"host": DATA["host"], "topic_prefix": DATA["topic_prefix"], "broadcast_address": DATA["broadcast_address"], "systems": ["linux"]},
+    )
+    assert r["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    from homeassistant.helpers import entity_registry as er
+
+    reg = er.async_get(hass)
+    assert reg.async_get("button.pc_boot_to_windows") is None
+    assert reg.async_get("button.pc_boot_to_linux") is None
+    assert hass.states.get("button.pc_boot") is not None

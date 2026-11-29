@@ -4,6 +4,7 @@ DOMAIN = "tinyagent"
 
 CONF_TOPIC_PREFIX = "topic_prefix"
 CONF_BROADCAST = "broadcast_address"
+CONF_SYSTEMS = "systems"  # OSes installed on this PC; switching needs both
 
 DEFAULT_NAME = "PC"
 DEFAULT_TOPIC_PREFIX = "tinyagent/pc"

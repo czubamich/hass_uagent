@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BOOT_GRACE,
     CONF_BROADCAST,
+    CONF_SYSTEMS,
     CONF_TOPIC_PREFIX,
     DEFAULT_BROADCAST,
     PENDING_TTL,
@@ -61,6 +62,7 @@ class TinyAgentHub:
         self.mac: str = format_mac(conf[CONF_MAC])
         self.broadcast: str = conf.get(CONF_BROADCAST) or DEFAULT_BROADCAST
         self.prefix: str = conf[CONF_TOPIC_PREFIX].rstrip("/")
+        self.systems: list[str] = [s for s in SYSTEMS if s in conf.get(CONF_SYSTEMS, SYSTEMS)]
         self.signal = f"tinyagent_update_{entry.entry_id}"
         self.agents: dict[str, AgentState] = {os: AgentState() for os in SYSTEMS}
         self.ping_alive = False
@@ -75,6 +77,10 @@ class TinyAgentHub:
         self._transition_target: str | None = None  # None: any OS
         self._pending_clear = None
 
+
+    @property
+    def dual_boot(self) -> bool:
+        return len(self.systems) > 1
 
     # ---------- derived state ----------
 

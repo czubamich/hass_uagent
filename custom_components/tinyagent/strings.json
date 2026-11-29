@@ -9,19 +9,23 @@
           "mac": "MAC address",
           "host": "IP address or hostname",
           "topic_prefix": "MQTT topic prefix",
-          "broadcast_address": "Wake-on-LAN broadcast address"
+          "broadcast_address": "Wake-on-LAN broadcast address",
+          "systems": "Operating systems on this PC"
         },
         "data_description": {
           "host": "Used for ping; both systems share it.",
           "topic_prefix": "Must match topic_prefix in tinyagent.toml on the PC.",
-          "broadcast_address": "255.255.255.255, or your subnet broadcast like 192.168.1.255."
+          "broadcast_address": "255.255.255.255, or your subnet broadcast like 192.168.1.255.",
+          "systems": "Switch buttons appear only when both are selected."
         }
       }
     },
     "error": {
       "invalid_mac": "Invalid MAC address",
       "invalid_prefix": "Prefix must not be empty or contain + or #",
-      "invalid_broadcast": "Invalid IP address"
+      "invalid_broadcast": "Invalid IP address",
+      "prefix_in_use": "Another PC already uses this topic prefix",
+      "no_system": "Select at least one system"
     },
     "abort": {
       "already_configured": "This PC is already configured",
@@ -35,19 +39,23 @@
         "data": {
           "host": "IP address or hostname",
           "topic_prefix": "MQTT topic prefix",
-          "broadcast_address": "Wake-on-LAN broadcast address"
+          "broadcast_address": "Wake-on-LAN broadcast address",
+          "systems": "Operating systems on this PC"
         },
         "data_description": {
           "host": "Used for ping; both systems share it.",
           "topic_prefix": "Must match topic_prefix in tinyagent.toml on the PC.",
-          "broadcast_address": "255.255.255.255, or your subnet broadcast like 192.168.1.255."
+          "broadcast_address": "255.255.255.255, or your subnet broadcast like 192.168.1.255.",
+          "systems": "Switch buttons appear only when both are selected."
         }
       }
     },
     "error": {
       "invalid_mac": "Invalid MAC address",
       "invalid_prefix": "Prefix must not be empty or contain + or #",
-      "invalid_broadcast": "Invalid IP address"
+      "invalid_broadcast": "Invalid IP address",
+      "prefix_in_use": "Another PC already uses this topic prefix",
+      "no_system": "Select at least one system"
     }
   },
   "entity": {
@@ -82,6 +90,14 @@
       },
       "agent_version": {
         "name": "Agent version"
+      }
+    }
+  },
+  "selector": {
+    "systems": {
+      "options": {
+        "linux": "Linux",
+        "windows": "Windows"
       }
     }
   }

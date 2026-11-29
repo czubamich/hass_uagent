@@ -8,10 +8,11 @@ from typing import Any
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TinyAgentConfigEntry
-from .const import OS_LINUX, OS_WINDOWS
+from .const import DOMAIN, OS_LINUX, OS_WINDOWS
 from .entity import TinyAgentEntity
 from .hub import TinyAgentHub
 
@@ -43,7 +44,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     hub = entry.runtime_data
-    async_add_entities(TinyAgentButton(hub, d) for d in BUTTONS)
+    switch_keys = {"boot_to_linux", "boot_to_windows"}
+    buttons = [d for d in BUTTONS if hub.dual_boot or d.key not in switch_keys]
+    if not hub.dual_boot:
+        # Single-OS PC: drop switch buttons left over from an earlier setup.
+        reg = er.async_get(hass)
+        for key in switch_keys:
+            if eid := reg.async_get_entity_id("button", DOMAIN, f"{hub.mac}_{key}"):
+                reg.async_remove(eid)
+    async_add_entities(TinyAgentButton(hub, d) for d in buttons)
 
 
 class TinyAgentButton(TinyAgentEntity, ButtonEntity):

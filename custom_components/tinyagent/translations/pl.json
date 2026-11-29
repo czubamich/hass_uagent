@@ -9,19 +9,23 @@
           "mac": "Adres MAC",
           "host": "Adres IP lub nazwa hosta",
           "topic_prefix": "Prefiks tematów MQTT",
-          "broadcast_address": "Adres broadcast dla Wake-on-LAN"
+          "broadcast_address": "Adres broadcast dla Wake-on-LAN",
+          "systems": "Systemy na tym PC"
         },
         "data_description": {
           "host": "Do pingowania; oba systemy używają tego samego adresu.",
           "topic_prefix": "Musi zgadzać się z topic_prefix w tinyagent.toml na PC.",
-          "broadcast_address": "255.255.255.255 albo broadcast podsieci, np. 192.168.1.255."
+          "broadcast_address": "255.255.255.255 albo broadcast podsieci, np. 192.168.1.255.",
+          "systems": "Przyciski przełączania pojawią się tylko przy obu systemach."
         }
       }
     },
     "error": {
       "invalid_mac": "Nieprawidłowy adres MAC",
       "invalid_prefix": "Prefiks nie może być pusty ani zawierać + lub #",
-      "invalid_broadcast": "Nieprawidłowy adres IP"
+      "invalid_broadcast": "Nieprawidłowy adres IP",
+      "prefix_in_use": "Ten prefiks ma już inny komputer",
+      "no_system": "Wybierz co najmniej jeden system"
     },
     "abort": {
       "already_configured": "Ten komputer jest już skonfigurowany",
@@ -35,19 +39,23 @@
         "data": {
           "host": "Adres IP lub nazwa hosta",
           "topic_prefix": "Prefiks tematów MQTT",
-          "broadcast_address": "Adres broadcast dla Wake-on-LAN"
+          "broadcast_address": "Adres broadcast dla Wake-on-LAN",
+          "systems": "Systemy na tym PC"
         },
         "data_description": {
           "host": "Do pingowania; oba systemy używają tego samego adresu.",
           "topic_prefix": "Musi zgadzać się z topic_prefix w tinyagent.toml na PC.",
-          "broadcast_address": "255.255.255.255 albo broadcast podsieci, np. 192.168.1.255."
+          "broadcast_address": "255.255.255.255 albo broadcast podsieci, np. 192.168.1.255.",
+          "systems": "Przyciski przełączania pojawią się tylko przy obu systemach."
         }
       }
     },
     "error": {
       "invalid_mac": "Nieprawidłowy adres MAC",
       "invalid_prefix": "Prefiks nie może być pusty ani zawierać + lub #",
-      "invalid_broadcast": "Nieprawidłowy adres IP"
+      "invalid_broadcast": "Nieprawidłowy adres IP",
+      "prefix_in_use": "Ten prefiks ma już inny komputer",
+      "no_system": "Wybierz co najmniej jeden system"
     }
   },
   "entity": {
@@ -82,6 +90,14 @@
       },
       "agent_version": {
         "name": "Wersja agenta"
+      }
+    }
+  },
+  "selector": {
+    "systems": {
+      "options": {
+        "linux": "Linux",
+        "windows": "Windows"
       }
     }
   }
