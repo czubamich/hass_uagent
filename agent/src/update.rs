@@ -17,7 +17,7 @@ pub type Version = (u64, u64, u64);
 /// secret MINISIGN_KEY). Override at build time with TINYAGENT_PUBKEY.
 const PUBLIC_KEY: &str = match option_env!("TINYAGENT_PUBKEY") {
     Some(k) => k,
-    None => "PLACEHOLDER",
+    None => "RWSdA6DU2gBe7Um/7Ov2+5FIvDxU8w/DoRKncuOoXtd8arBH9+uDNVba",
 };
 
 pub struct Release {
@@ -159,6 +159,11 @@ mod tests {
         assert_eq!(parse_version("v2.0.0-rc1"), Some((2, 0, 0)));
         assert_eq!(parse_version("latest"), None);
         assert!(parse_version("v0.10.0") > parse_version("v0.9.9"));
+    }
+
+    #[test]
+    fn built_in_key_parses() {
+        assert!(PublicKey::from_base64(PUBLIC_KEY).is_ok());
     }
 
     #[test]
