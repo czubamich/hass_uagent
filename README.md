@@ -82,6 +82,22 @@ The Windows log is written to `C:\ProgramData\tinyagent\tinyagent.log`.
 
 Use the same `tinyagent.toml` settings on both systems. `linux_entry` and `windows_entry` are either 4 hex digits (`"0003"`) or part of the UEFI entry description shown by `list-boot`.
 
+### Agent on SteamOS (e.g. Steam Machine)
+
+SteamOS keeps its root filesystem read-only, so the binary lives in the home directory. `/etc` is writable with `sudo` (set a password for `deck` first with `passwd` in Desktop Mode).
+
+```sh
+mkdir -p ~/.local/bin
+curl -fL -o ~/.local/bin/tinyagent https://github.com/czubamich/hass_uagent/releases/latest/download/tinyagent-linux-x86_64
+chmod +x ~/.local/bin/tinyagent
+sudo ~/.local/bin/tinyagent install      # writes /etc/tinyagent.toml, edit it:
+                                         #   topic_prefix = "tinyagent/steam-machine"
+sudo ~/.local/bin/tinyagent install      # installs + starts tinyagent.service
+sudo nmcli connection modify "<wired connection>" 802-3-ethernet.wake-on-lan magic
+```
+
+In Home Assistant, add it as a separate TinyAgent device with only *Linux* selected. Auto-update works as usual because the binary's directory is writable. If a SteamOS update ever drops the service, run `sudo ~/.local/bin/tinyagent install` again. A sleeping (suspended) machine shows as `off`. Whether WoL wakes it from sleep depends on the hardware.
+
 ### 4. Home Assistant
 
 Add this repo in HACS as a custom repository (category *Integration*), install it, restart HA, then go to *Settings → Devices → Add integration → TinyAgent*. Enter:
@@ -89,6 +105,20 @@ Add this repo in HACS as a custom repository (category *Integration*), install i
 - the topic prefix, which must match `topic_prefix` in the agent config;
 - the WoL broadcast address;
 - the operating systems installed on the PC.
+
+## For other clients
+
+`sensor.<pc>_system` carries attributes that let other tools (such as a Decky plugin) find the device without guessing localized entity ids:
+
+```yaml
+tinyagent_device: Desktop
+tinyagent_systems: [linux, windows]
+tinyagent_actions:
+  boot: button.desktop_wlacz
+  boot_to_linux: button.desktop_uruchom_linux
+  boot_to_windows: button.desktop_uruchom_windows
+  shutdown: button.desktop_wylacz
+```
 
 ## Updates
 

@@ -323,3 +323,15 @@ async def test_switching_to_single_os_removes_buttons(hass: HomeAssistant, entry
     assert reg.async_get("button.pc_boot_to_windows") is None
     assert reg.async_get("button.pc_boot_to_linux") is None
     assert hass.states.get("button.pc_boot") is not None
+
+
+async def test_system_sensor_lists_actions(hass: HomeAssistant, entry):
+    attrs = hass.states.get("sensor.pc_system").attributes
+    assert attrs["tinyagent_device"] == "PC"
+    assert attrs["tinyagent_systems"] == ["linux", "windows"]
+    assert attrs["tinyagent_actions"] == {
+        "boot": "button.pc_boot",
+        "boot_to_linux": "button.pc_boot_to_linux",
+        "boot_to_windows": "button.pc_boot_to_windows",
+        "shutdown": "button.pc_shutdown",
+    }
