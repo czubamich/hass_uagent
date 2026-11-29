@@ -1,5 +1,6 @@
 import json
 import time
+from datetime import timedelta
 
 import pytest
 
@@ -9,6 +10,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
+    async_fire_time_changed,
 )
 
 from custom_components.tinyagent.const import DOMAIN
@@ -144,3 +146,35 @@ async def test_unload(hass: HomeAssistant, entry):
 async def test_magic_packet():
     p = magic_packet("aa:bb:cc:dd:ee:ff")
     assert len(p) == 102 and p[:6] == b"\xff" * 6 and p[6:12] == bytes.fromhex("aabbccddeeff")
+
+
+async def test_booting_state_from_off(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    assert states(hass)[:2] == ("off", "off")
+    await press(hass, "boot")
+    assert states(hass)[:2] == ("on", "unknown")  # firmware/boot loader, no ping yet
+
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "online")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "linux")
+
+
+async def test_booting_state_bounce(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    await press(hass, "boot_to_windows")
+    assert states(hass)[:2] == ("on", "unknown")
+    # Remembered OS comes up first on the way to Windows: still "unknown".
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "online")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "unknown")
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
+    async_fire_mqtt_message(hass, "tinyagent/pc/windows/availability", "online")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "windows")
+
+
+async def test_booting_state_times_out(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    await press(hass, "boot")
+    assert states(hass)[0] == "on"
+    freezer.tick(timedelta(seconds=181))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("off", "off")
