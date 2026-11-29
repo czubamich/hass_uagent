@@ -1,6 +1,6 @@
 [package]
 name = "tinyagent"
-version = "0.1.1"
+version = "0.1.2"
 description = "Tiny MQTT agent that lets Home Assistant switch a dual-boot PC between Linux and Windows"
 license = "MIT"
 edition = "2024"
