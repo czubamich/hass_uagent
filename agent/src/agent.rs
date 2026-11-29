@@ -2,9 +2,10 @@
 //! act on the boot-target flag and commands set by Home Assistant.
 //!
 //! Topics (prefix = `topic_prefix` from config):
-//!   {prefix}/{os}/availability  "online" / "offline"   retained, LWT
+//!   {prefix}/{os}/availability  "online" / "offline" (clean stop) / "lost" (LWT)  retained
 //!   {prefix}/{os}/state         {"os","boot_time","version"} retained
-//!   {prefix}/pending_boot       {"target":"linux|windows","expires":unix} retained, set by HA
+//!   {prefix}/pending_boot       {"target":"linux|windows"} retained, set by HA; HA clears it
+//!                               after a timeout, so the agent never depends on its own clock
 //!   {prefix}/command            "shutdown"            not retained, set by HA
 //!   {prefix}/{os}/loader_entry  Limine menu entry the OS booted from, retained
 
@@ -22,12 +23,11 @@ pub static DRY_RUN: AtomicBool = AtomicBool::new(false);
 fn dry() -> bool {
     DRY_RUN.load(Ordering::SeqCst)
 }
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
 struct Pending {
     target: String,
-    expires: Option<u64>,
 }
 
 enum Action {
@@ -43,10 +43,6 @@ struct Topics {
     command: String,
     loader_entry: String,
     loader_entries: String,
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 fn stopping() -> bool {
@@ -78,9 +74,13 @@ pub fn run(cfg: &Config) {
         username: cfg.username.clone(),
         password: cfg.password.clone(),
         keepalive: cfg.keepalive,
-        will: Some(Will { topic: t.availability.clone(), payload: b"offline".to_vec(), retain: true }),
+        // "lost" (not "offline") lets HA tell a crash or hang from a clean stop.
+        will: Some(Will { topic: t.availability.clone(), payload: b"lost".to_vec(), retain: true }),
     };
     platform::cleanup_after_update();
+    if cfg.keep_limine_first && !dry() {
+        keep_limine_first(cfg);
+    }
     if cfg.auto_update {
         let repo = cfg.update_repo.clone();
         std::thread::spawn(move || auto_update_loop(&repo));
@@ -139,6 +139,22 @@ pub fn run(cfg: &Config) {
         }
     }
     log!("stopped");
+}
+
+fn keep_limine_first(cfg: &Config) {
+    let Ok(entries) = efi::entries() else { return };
+    let Ok(num) = efi::resolve(&cfg.linux_entry) else { return };
+    let is_limine = entries
+        .iter()
+        .any(|e| e.num == num && e.desc.to_lowercase().contains("limine"));
+    if !is_limine {
+        return;
+    }
+    match efi::ensure_first_in_boot_order(num) {
+        Ok(true) => log!("moved Limine (Boot{num:04X}) back to the front of BootOrder"),
+        Ok(false) => {}
+        Err(e) => log!("could not fix BootOrder: {e}"),
+    }
 }
 
 /// The Limine entry to advertise for this OS, if Limine supports one-shot entries.
@@ -223,10 +239,6 @@ fn handle_pending(
             return Ok(Action::None);
         }
     };
-    if p.expires.is_some_and(|e| e < now()) {
-        log!("ignoring expired pending_boot (target {})", p.target);
-        return Ok(Action::None);
-    }
     if p.target == platform::OS_NAME {
         log!("pending_boot target is the running OS, nothing to do");
         return Ok(Action::None);

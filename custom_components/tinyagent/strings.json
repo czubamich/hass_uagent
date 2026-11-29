@@ -72,6 +72,7 @@
           "linux": "Linux",
           "windows": "Windows",
           "pending": "Pending",
+          "stopping": "Stopping",
           "unknown": "Unknown",
           "off": "Off"
         }

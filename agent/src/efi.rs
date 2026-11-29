@@ -130,6 +130,20 @@ pub fn set_loader_oneshot(entry: &str) -> io::Result<()> {
     platform::write_var_in(BLI_GUID, "LoaderEntryOneShot", &data).map_err(access_hint)
 }
 
+/// Moves `num` to the front of BootOrder. Returns true if it changed anything.
+pub fn ensure_first_in_boot_order(num: u16) -> io::Result<bool> {
+    let order = u16_list(&platform::read_var("BootOrder").map_err(access_hint)?);
+    if order.first() == Some(&num) {
+        return Ok(false);
+    }
+    let new: Vec<u8> = std::iter::once(num)
+        .chain(order.into_iter().filter(|&n| n != num))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    platform::write_var("BootOrder", &new).map_err(access_hint)?;
+    Ok(true)
+}
+
 pub fn set_boot_next(num: u16) -> io::Result<()> {
     platform::write_var("BootNext", &num.to_le_bytes()).map_err(access_hint)
 }

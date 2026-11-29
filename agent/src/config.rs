@@ -20,6 +20,9 @@ pub struct Config {
     /// automatically: each agent publishes the entry it was booted from.
     pub loader_linux_entry: Option<String>,
     pub loader_windows_entry: Option<String>,
+    /// Put the Limine entry back at the front of BootOrder at agent start
+    /// (Windows updates like to move Windows Boot Manager first).
+    pub keep_limine_first: bool,
     /// Check GitHub releases every few hours and update automatically.
     pub auto_update: bool,
     /// GitHub repo ("owner/name") whose releases are installed.
@@ -39,6 +42,7 @@ impl Default for Config {
             keepalive: 30,
             loader_linux_entry: None,
             loader_windows_entry: None,
+            keep_limine_first: true,
             auto_update: true,
             update_repo: "czubamich/hass_uagent".into(),
         }
@@ -65,6 +69,10 @@ windows_entry = "Windows Boot Manager"
 # normal power-ons. Entries are learned automatically; override if needed:
 # loader_linux_entry = "CachyOS.linux-cachyos"
 # loader_windows_entry = "Windows"
+
+# Put Limine back first in the UEFI boot order if something (e.g. a Windows
+# update) moved Windows Boot Manager in front of it.
+keep_limine_first = true
 
 keepalive = 30
 

@@ -1,17 +1,31 @@
 //! Self-update from GitHub Releases, using the system `curl`.
+//!
+//! Every release asset must carry a minisign signature (`<asset>.minisig`)
+//! made with the key whose public half is built in below. The SHA-256 file
+//! only catches corrupted downloads; the signature is what stops a tampered
+//! release from being installed.
 
 use crate::platform;
+use minisign_verify::{PublicKey, Signature};
 use sha2::{Digest, Sha256};
 use std::io;
 use std::process::Command;
 
 pub type Version = (u64, u64, u64);
 
+/// minisign public key that release assets are signed with (release workflow
+/// secret MINISIGN_KEY). Override at build time with TINYAGENT_PUBKEY.
+const PUBLIC_KEY: &str = match option_env!("TINYAGENT_PUBKEY") {
+    Some(k) => k,
+    None => "PLACEHOLDER",
+};
+
 pub struct Release {
     pub tag: String,
     pub version: Version,
     asset_url: String,
     sha_url: Option<String>,
+    sig_url: Option<String>,
 }
 
 pub enum Outcome {
@@ -67,7 +81,8 @@ pub fn latest(repo: &str) -> io::Result<Release> {
     let asset_url = find(name)
         .ok_or_else(|| io::Error::other(format!("release {tag} has no asset {name}")))?;
     let sha_url = find(&format!("{name}.sha256"));
-    Ok(Release { tag, version, asset_url, sha_url })
+    let sig_url = find(&format!("{name}.minisig"));
+    Ok(Release { tag, version, asset_url, sha_url, sig_url })
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -110,8 +125,27 @@ pub fn update(repo: &str, check_only: bool) -> io::Result<Outcome> {
         let _ = std::fs::remove_file(&tmp);
         return Err(io::Error::other(format!("checksum mismatch (expected {expected}, got {actual})")));
     }
+    let sig_url = rel
+        .sig_url
+        .as_deref()
+        .ok_or_else(|| io::Error::other(format!("release {} has no signature file", rel.tag)));
+    let verified = sig_url
+        .and_then(|u| curl(&[u]))
+        .and_then(|sig| verify_signature(&data, &String::from_utf8_lossy(&sig)));
+    if let Err(e) = verified {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     platform::replace_exe(&exe, &tmp)?;
     Ok(Outcome::Updated(rel.tag))
+}
+
+fn verify_signature(data: &[u8], sig: &str) -> io::Result<()> {
+    let pk = PublicKey::from_base64(PUBLIC_KEY.trim())
+        .map_err(|e| io::Error::other(format!("built-in public key is invalid: {e}")))?;
+    let sig = Signature::decode(sig).map_err(|e| io::Error::other(format!("bad signature file: {e}")))?;
+    pk.verify(data, &sig, false)
+        .map_err(|e| io::Error::other(format!("signature verification FAILED, not installing: {e}")))
 }
 
 #[cfg(test)]

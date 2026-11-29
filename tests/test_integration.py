@@ -89,10 +89,10 @@ async def test_states(hass: HomeAssistant, entry, mqtt_mock, ping, wol):
     assert states(hass) == ("on", "linux", "2025-11-29T07:06:40+00:00")
     assert hass.states.get("sensor.pc_agent_version").state == "0.1.0"
 
-    # Switch: linux goes offline, windows comes up.
+    # Switch outside HA: linux stops cleanly, windows comes up.
     async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
     await hass.async_block_till_done()
-    assert states(hass)[:2] == ("on", "unknown")
+    assert states(hass)[:2] == ("on", "stopping")
     async_fire_mqtt_message(hass, "tinyagent/pc/windows/availability", "online")
     await hass.async_block_till_done()
     assert states(hass)[1] == "windows"
@@ -192,3 +192,84 @@ async def test_pending_when_switching_running_os(hass: HomeAssistant, entry, mqt
     async_fire_mqtt_message(hass, "tinyagent/pc/windows/availability", "online")
     await hass.async_block_till_done()
     assert states(hass)[:2] == ("on", "windows")
+
+
+async def set_ping(hass, ping, alive):
+    hub = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    ping.return_value = alive
+    await hub._async_ping()
+    await hass.async_block_till_done()
+
+
+async def linux_running(hass, ping):
+    await set_ping(hass, ping, True)
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "online")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "linux")
+
+
+async def test_clean_shutdown_from_os(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    await linux_running(hass, ping)
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "stopping")
+    await set_ping(hass, ping, False)
+    assert states(hass)[:2] == ("off", "off")
+
+
+async def test_reboot_from_os(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    await linux_running(hass, ping)
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
+    await hass.async_block_till_done()
+    await set_ping(hass, ping, False)
+    assert states(hass)[:2] == ("off", "off")
+    await set_ping(hass, ping, True)  # back within the window: a reboot
+    assert states(hass)[:2] == ("on", "pending")
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "online")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "linux")
+
+
+async def test_lost_agent_is_unknown(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    await linux_running(hass, ping)
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "lost")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "unknown")
+
+
+async def test_shutdown_button_shows_stopping(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    await linux_running(hass, ping)
+    await press(hass, "shutdown")
+    assert states(hass)[:2] == ("on", "stopping")
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "stopping")
+    await set_ping(hass, ping, False)
+    assert states(hass)[:2] == ("off", "off")
+
+
+async def test_switch_does_not_show_stopping(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    await linux_running(hass, ping)
+    await press(hass, "boot_to_windows")
+    async_fire_mqtt_message(hass, "tinyagent/pc/linux/availability", "offline")
+    await hass.async_block_till_done()
+    assert states(hass)[:2] == ("on", "pending")
+
+
+async def test_ha_clears_expired_flag(hass: HomeAssistant, entry, mqtt_mock, ping, wol, freezer):
+    async_fire_mqtt_message(
+        hass, "tinyagent/pc/pending_boot", json.dumps({"target": "windows", "expires": int(time.time()) + 600})
+    )
+    await hass.async_block_till_done()
+    assert published(mqtt_mock) == []
+    freezer.tick(timedelta(seconds=601))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert published(mqtt_mock) == [("tinyagent/pc/pending_boot", "", True)]
+    mqtt_mock.async_publish.reset_mock()
+    # A stale flag found at startup is cleared at once.
+    async_fire_mqtt_message(
+        hass, "tinyagent/pc/pending_boot", json.dumps({"target": "linux", "expires": int(time.time()) - 5})
+    )
+    await hass.async_block_till_done()
+    assert published(mqtt_mock) == [("tinyagent/pc/pending_boot", "", True)]

@@ -72,6 +72,7 @@
           "linux": "Linux",
           "windows": "Windows",
           "pending": "Uruchamianie",
+          "stopping": "Wyłączanie",
           "unknown": "Nieznany",
           "off": "Wyłączony"
         }

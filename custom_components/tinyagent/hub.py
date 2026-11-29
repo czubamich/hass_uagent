@@ -28,6 +28,7 @@ from .const import (
     PING_INTERVAL,
     SYSTEM_OFF,
     SYSTEM_PENDING,
+    SYSTEM_STOPPING,
     SYSTEM_UNKNOWN,
     SYSTEMS,
 )
@@ -65,11 +66,14 @@ class TinyAgentHub:
         self.ping_alive = False
         self._privileged: bool | None = False
         self._unsubs: list = []
-        # Set after WoL / a switch request until the target OS reports in, so
-        # the PC shows as on + "unknown" while firmware and boot loader run.
-        self._transition_until: datetime | None = None
+        # Time-limited windows that shape the reported state:
+        #   transition  after WoL / a switch request until the target OS reports in
+        #   stopping    after a clean agent stop / HA shutdown until ping stops
+        #   rebooting   after ping stopped following a clean stop: if the PC answers
+        #               again within the window, it is rebooting -> "pending"
+        self._windows: dict[str, tuple[datetime, object]] = {}
         self._transition_target: str | None = None  # None: any OS
-        self._transition_cancel = None
+        self._pending_clear = None
 
 
     # ---------- derived state ----------
@@ -79,9 +83,32 @@ class TinyAgentHub:
         online = [(s.changed, os) for os, s in self.agents.items() if s.online]
         return max(online)[1] if online else None
 
+    def _active(self, name: str) -> bool:
+        w = self._windows.get(name)
+        return w is not None and dt_util.utcnow() < w[0]
+
+    def _open(self, name: str) -> None:
+        self._close(name, notify=False)
+
+        @callback
+        def _expired(_now) -> None:
+            self._windows.pop(name, None)
+            self._notify()
+
+        until = dt_util.utcnow() + timedelta(seconds=BOOT_GRACE)
+        self._windows[name] = (until, async_call_later(self.hass, BOOT_GRACE, _expired))
+
+    @callback
+    def _close(self, name: str, notify: bool = True) -> None:
+        w = self._windows.pop(name, None)
+        if w:
+            w[1]()  # cancel timer
+            if notify:
+                self._notify()
+
     @property
     def in_transition(self) -> bool:
-        return self._transition_until is not None and dt_util.utcnow() < self._transition_until
+        return self._active("transition")
 
     @property
     def is_on(self) -> bool:
@@ -92,32 +119,18 @@ class TinyAgentHub:
         if not self.is_on:
             return SYSTEM_OFF
         active = self.active_os
+        if self._active("stopping"):
+            return SYSTEM_STOPPING
         if self.in_transition and (active is None or self._transition_target not in (None, active)):
             return SYSTEM_PENDING  # booting, or passing through the other OS on the way
         return active or SYSTEM_UNKNOWN
 
     def _start_transition(self, target: str | None) -> None:
-        self._end_transition(notify=False)
-        self._transition_until = dt_util.utcnow() + timedelta(seconds=BOOT_GRACE)
+        self._close("stopping", notify=False)
+        self._close("rebooting", notify=False)
+        self._open("transition")
         self._transition_target = target
-        self._transition_cancel = async_call_later(self.hass, BOOT_GRACE, self._transition_expired)
         self._notify()
-
-    @callback
-    def _transition_expired(self, _now) -> None:
-        self._transition_cancel = None
-        self._end_transition()
-
-    @callback
-    def _end_transition(self, notify: bool = True) -> None:
-        if self._transition_cancel:
-            self._transition_cancel()
-            self._transition_cancel = None
-        was = self._transition_until is not None
-        self._transition_until = None
-        self._transition_target = None
-        if was and notify:
-            self._notify()
 
     @property
     def boot_time(self) -> datetime | None:
@@ -142,6 +155,9 @@ class TinyAgentHub:
             await mqtt.async_subscribe(self.hass, f"{self.prefix}/+/state", self._on_state)
         )
         self._unsubs.append(
+            await mqtt.async_subscribe(self.hass, f"{self.prefix}/pending_boot", self._on_pending)
+        )
+        self._unsubs.append(
             async_track_time_interval(
                 self.hass, self._async_ping, timedelta(seconds=PING_INTERVAL)
             )
@@ -152,7 +168,11 @@ class TinyAgentHub:
 
 
     async def async_stop(self) -> None:
-        self._end_transition(notify=False)
+        for name in list(self._windows):
+            self._close(name, notify=False)
+        if self._pending_clear:
+            self._pending_clear()
+            self._pending_clear = None
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
@@ -177,9 +197,38 @@ class TinyAgentHub:
             if online:
                 # An agent that is up means the PC answers pings too.
                 self.ping_alive = True
+                self._close("stopping", notify=False)
+                self._close("rebooting", notify=False)
                 if self._transition_target in (None, os):
-                    self._end_transition(notify=False)
+                    self._close("transition", notify=False)
+            elif msg.payload == "offline" and not self.in_transition and self.ping_alive:
+                # Clean stop (shutdown/reboot from the OS); "lost" (LWT) is a crash.
+                self._open("stopping")
             self._notify()
+
+    @callback
+    def _on_pending(self, msg: mqtt.ReceiveMessage) -> None:
+        """Clear the retained boot flag when it expires (by HA's clock)."""
+        if self._pending_clear:
+            self._pending_clear()
+            self._pending_clear = None
+        if not msg.payload:
+            return
+        try:
+            expires = float(json.loads(msg.payload).get("expires", 0))
+        except (ValueError, AttributeError):
+            expires = 0
+        delay = max(0.0, expires - time.time())
+
+        @callback
+        def _clear(_now=None) -> None:
+            self._pending_clear = None
+            self.hass.async_create_task(self._publish("pending_boot", "", True))
+
+        if delay == 0:
+            _clear()
+        else:
+            self._pending_clear = async_call_later(self.hass, delay, _clear)
 
     @callback
     def _on_state(self, msg: mqtt.ReceiveMessage) -> None:
@@ -200,9 +249,16 @@ class TinyAgentHub:
 
     async def _async_ping(self, _now=None) -> None:
         alive = await self._ping()
-        if alive != self.ping_alive:
-            self.ping_alive = alive
-            self._notify()
+        if alive == self.ping_alive:
+            return
+        self.ping_alive = alive
+        if not alive and self._active("stopping"):
+            self._close("stopping", notify=False)
+            self._open("rebooting")
+        elif alive and self._active("rebooting") and self.active_os is None:
+            # Came back right after a clean stop: it was a reboot.
+            self._start_transition(None)
+        self._notify()
 
     async def _ping(self) -> bool:
         if self._privileged is not None:
@@ -256,6 +312,8 @@ class TinyAgentHub:
         if self.active_os == target:
             await self._publish("pending_boot", "", True)
             return
+        # `expires` is HA's clock; HA itself clears the flag (see _on_pending),
+        # agents don't look at it, so a wrong PC clock can't break switching.
         payload = json.dumps({"target": target, "expires": int(time.time()) + PENDING_TTL})
         await self._publish("pending_boot", payload, True)
         self._start_transition(target)
@@ -265,6 +323,10 @@ class TinyAgentHub:
             await self.async_wake()
 
     async def async_shutdown(self) -> None:
-        self._end_transition()
+        self._close("transition", notify=False)
+        self._close("rebooting", notify=False)
+        if self.is_on:
+            self._open("stopping")
+        self._notify()
         await self._publish("pending_boot", "", True)
         await self._publish("command", "shutdown", False)

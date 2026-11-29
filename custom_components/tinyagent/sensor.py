@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TinyAgentConfigEntry
-from .const import SYSTEM_OFF, SYSTEM_PENDING, SYSTEM_UNKNOWN, SYSTEMS
+from .const import SYSTEM_OFF, SYSTEM_PENDING, SYSTEM_STOPPING, SYSTEM_UNKNOWN, SYSTEMS
 from .entity import TinyAgentEntity
 
 
@@ -25,7 +25,7 @@ async def async_setup_entry(
 
 class SystemSensor(TinyAgentEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = [*SYSTEMS, SYSTEM_PENDING, SYSTEM_UNKNOWN, SYSTEM_OFF]
+    _attr_options = [*SYSTEMS, SYSTEM_PENDING, SYSTEM_STOPPING, SYSTEM_UNKNOWN, SYSTEM_OFF]
 
     def __init__(self, hub) -> None:
         super().__init__(hub, "system")

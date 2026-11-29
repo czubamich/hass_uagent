@@ -20,6 +20,8 @@ jobs:
           echo "tag=$tag cargo=$cargo_v manifest=$manifest_v"
           # A mismatch would make every agent re-download the release forever.
           [ "$tag" = "$cargo_v" ] && [ "$tag" = "$manifest_v" ]
+      - name: Signing public key must be built in
+        run: "! grep -q '\"PLACEHOLDER\"' agent/src/update.rs"
 
   build:
     needs: check-version
@@ -39,11 +41,36 @@ jobs:
       - run: cargo build --release
         working-directory: agent
       - shell: bash
+        run: cp agent/target/release/${{ matrix.bin }} ${{ matrix.asset }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and minisign signatures
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
         run: |
-          cp agent/target/release/${{ matrix.bin }} ${{ matrix.asset }}
-          sha256sum ${{ matrix.asset }} > ${{ matrix.asset }}.sha256
+          set -euo pipefail
+          [ -n "$MINISIGN_KEY" ] || { echo "MINISIGN_KEY secret is not set"; exit 1; }
+          sudo apt-get install -y -qq minisign
+          umask 077
+          printf '%s\n' "$MINISIGN_KEY" > "$RUNNER_TEMP/minisign.key"
+          cd dist
+          for f in tinyagent-linux-x86_64 tinyagent-windows-x86_64.exe; do
+            sha256sum "$f" > "$f.sha256"
+            minisign -S -s "$RUNNER_TEMP/minisign.key" -m "$f" -x "$f.minisig" -t "$f ${GITHUB_REF_NAME}"
+          done
+          rm -f "$RUNNER_TEMP/minisign.key"
+          ls -la
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            ${{ matrix.asset }}
-            ${{ matrix.asset }}.sha256
+          files: dist/*

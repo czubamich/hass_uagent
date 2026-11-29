@@ -19,5 +19,6 @@ SYSTEMS = (OS_LINUX, OS_WINDOWS)
 
 SYSTEM_UNKNOWN = "unknown"
 SYSTEM_PENDING = "pending"  # booting/switching after a request from HA
+SYSTEM_STOPPING = "stopping"  # shutting down / rebooting (clean stop)
 SYSTEM_OFF = "off"
 

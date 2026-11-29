@@ -12,7 +12,7 @@ Two parts:
 | Entity | Values |
 |---|---|
 | `binary_sensor.pc` | on / off (ping or an agent online) |
-| `sensor.pc_system` | `linux` / `windows` / `pending` (booting or switching after an HA request, up to 3 min) / `unknown` (on, no agent reporting) / `off` |
+| `sensor.pc_system` | `linux` / `windows` / `pending` (booting or switching, up to 3 min) / `stopping` (clean shutdown or reboot until ping stops) / `unknown` (on, agent lost or not running) / `off` |
 | `sensor.pc_uptime` | boot time (timestamp) |
 | `button.pc_boot` | WoL into the default OS, no-op if on |
 | `button.pc_boot_to_linux` / `button.pc_boot_to_windows` | gets the PC into that OS from any state |
@@ -28,15 +28,15 @@ Home Assistant sets a retained, one-shot flag `pending_boot = {"target": "window
 
 **With Limine (12.x, Boot Loader Interface):** each agent publishes the Limine menu entry it was booted from (`LoaderEntrySelected`). Switching then sets `BootNext` to Limine plus `LoaderEntryOneShot` to the target's entry. Every boot goes through Limine, so `remember_last_entry: yes` keeps working: a normal power-on (button or `boot`) starts the last-used OS, while HA's `boot_to_*` always reaches its target. Without the interface, the agent falls back to `BootNext` pointing straight at the target's UEFI entry.
 
-A cold boot into the OS that is not the default goes WoL → the default/remembered OS → its agent reboots into the target. The flag is cleared before any reboot, so a failure cannot cause a reboot loop. It also expires after 10 minutes, so a WoL that never arrives cannot take over a later manual boot.
+A cold boot into the OS that is not the default goes WoL → the default/remembered OS → its agent reboots into the target. The flag is cleared before any reboot, so a failure cannot cause a reboot loop. Home Assistant also clears it after 10 minutes, so a WoL that never arrives cannot take over a later manual boot. The expiry is checked by HA, not the PC, so a wrong PC clock (e.g. Windows keeping the RTC in local time) cannot break switching.
 
 ### MQTT topics (`prefix` = `tinyagent/pc` by default)
 
 | Topic | Payload | Retained | Written by |
 |---|---|---|---|
-| `{prefix}/{linux,windows}/availability` | `online` / `offline` (LWT) | yes | agent |
+| `{prefix}/{linux,windows}/availability` | `online` / `offline` (clean stop) / `lost` (LWT: crash or hang) | yes | agent |
 | `{prefix}/{linux,windows}/state` | `{"os","boot_time","version"}` | yes | agent |
-| `{prefix}/pending_boot` | `{"target","expires"}` or empty | yes | HA (agent clears) |
+| `{prefix}/pending_boot` | `{"target","expires"}` or empty | yes | HA (agent clears it when acting, HA when `expires` passes by HA's clock) |
 | `{prefix}/command` | `shutdown` | no | HA |
 | `{prefix}/{linux,windows}/loader_entry` | Limine entry id, e.g. `CachyOS.linux-cachyos` | yes | agent |
 
@@ -89,6 +89,29 @@ Add this repo in HACS as a custom repository (category *Integration*), install i
 
 - **Agent:** with `auto_update = true` (the default), the agent checks GitHub Releases 2 minutes after start and then every 6 hours. It downloads a newer release with the system `curl`, verifies it against its `.sha256`, swaps the binary and restarts its service. Only the agent restarts, not the PC. `tinyagent update` does the same on demand, and `tinyagent update --check` only reports.
 - **Integration:** updated through HACS.
+
+### Signed releases
+
+Every release asset is signed with [minisign](https://jedisct1.github.io/minisign/). The agent only installs an update whose `.minisig` signature verifies against the public key built into it. The `.sha256` file only catches corrupted downloads. To set up signing for a fork:
+
+```sh
+minisign -G -W -p tinyagent.pub -s tinyagent.key   # -W: no password, so CI can sign
+```
+
+Store `tinyagent.key` as the repository secret `MINISIGN_KEY`, and put the second line of `tinyagent.pub` into `PUBLIC_KEY` in `agent/src/update.rs`. Keep the private key outside the repository.
+
+## Security notes
+
+- Anyone who can publish to `{prefix}/pending_boot` or `{prefix}/command` can reboot or power off the PC. Give the agents' MQTT user an ACL limited to `tinyagent/#`, and keep the broker off untrusted networks.
+- The agent runs as root / LocalSystem. Releases are signature-checked before installation (see above).
+
+## Boot order
+
+With `keep_limine_first = true` (the default), the agent moves the Limine entry back to the front of the UEFI `BootOrder` at start. Windows updates sometimes put Windows Boot Manager first, which would skip Limine and its `remember_last_entry`. This only happens when `linux_entry` resolves to an entry whose description contains "Limine".
+
+## Roadmap
+
+- Faster reconnect after resume from sleep (today the agent notices the dead connection after up to ~45 s) and a `sleep` state.
 
 GitHub Actions builds a release when a `v*` tag is pushed.
 
